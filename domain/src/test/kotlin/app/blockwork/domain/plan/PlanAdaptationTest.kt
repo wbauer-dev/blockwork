@@ -90,6 +90,54 @@ class PlanAdaptationTest {
         assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 1, 3, 4, 5, 6))
     }
 
+    /** Week 1 struggled (later thresholds eased by one), then week 2 – eased itself – ridden with [rpe]. */
+    private fun easedThenRode(rpe: Int): Adaptation {
+        val struggled = outcome(week1, finished = false)
+        val eased = PlanAdaptation.adapt(plan, LocalDate.of(2026, 11, 20), emptyList(), listOf(struggled)).plan
+        assertThat(eased.thresholdLevels()).isEqualTo(listOf(0, 0, 1, 2, 3, 4))
+        val outcomes = listOf(struggled, outcome(week2, rpe = rpe))
+        return PlanAdaptation.adapt(eased, friday, ridesFor(outcomes), outcomes)
+    }
+
+    @Test fun easedSessionAsExpectedReturnsToPlan() {
+        val a = easedThenRode(rpe = 7)
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 0, 2, 3, 4, 5))
+        val change = a.changes.single()
+        assertThat(change.reason).isEqualTo(AdaptReason.BackOnPlan)
+        assertThat(change.delta).isEqualTo(1)
+        assertThat(change.sessionIds).isEqualTo(listOf("p-w3-thu", "p-w5-tue", "p-w6-tue", "p-w7-tue"))
+        assertThat(change.before.name).isEqualTo("Threshold 3×8")
+        assertThat(change.after.name).isEqualTo("Threshold 4×8")
+        // Exactly the planned sessions again; the ridden, eased week 2 stays as it was.
+        for (id in change.sessionIds) assertThat(a.plan.session(id)).isEqualTo(plan.session(id))
+        assertThat(a.plan.session(week2)!!.adjustment).isEqualTo(-1)
+    }
+
+    @Test fun easedSessionRatedEasyAlsoReturnsToPlan() {
+        val a = easedThenRode(rpe = 4)
+        assertThat(a.changes.single().reason).isEqualTo(AdaptReason.BackOnPlan)
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 0, 2, 3, 4, 5))
+    }
+
+    @Test fun backOnPlanIsStable() {
+        val a = easedThenRode(rpe = 7)
+        val outcomes = listOf(outcome(week1, finished = false), outcome(week2, rpe = 7))
+        val again = PlanAdaptation.adapt(a.plan, friday, ridesFor(outcomes), outcomes)
+        assertThat(again.changes).isEmpty()
+        assertThat(again.plan).isEqualTo(a.plan)
+    }
+
+    /** Back on plan after an easy eased session; easy again at the planned level raises as usual. */
+    @Test fun easyAgainAfterReturnRaises() {
+        val back = easedThenRode(rpe = 4).plan
+        val outcomes = listOf(outcome(week1, finished = false), outcome(week2, rpe = 4), outcome("p-w3-thu", rpe = 4))
+        val a = PlanAdaptation.adapt(back, LocalDate.of(2026, 12, 4), ridesFor(outcomes), outcomes)
+        assertThat(a.changes.single().reason).isEqualTo(AdaptReason.TooEasyTwice)
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 0, 2, 4, 5, 6))
+        assertThat(a.plan.sessions.filter { it.type == SessionType.Threshold }.map { it.adjustment })
+            .isEqualTo(listOf(0, -1, 0, 1, 1, 1))
+    }
+
     @Test fun tooEasyOnceChangesNothing() {
         assertThat(adapt(outcome(week1), outcome(week2, rpe = 4)).changes).isEmpty()
     }

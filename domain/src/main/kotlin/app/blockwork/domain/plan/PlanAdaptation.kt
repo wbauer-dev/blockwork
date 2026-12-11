@@ -39,11 +39,18 @@ enum class OutcomeVerdict {
     Inconclusive,
 }
 
-enum class AdaptReason { StruggledOnce, StruggledTwice, TooEasyTwice }
+enum class AdaptReason {
+    StruggledOnce,
+    StruggledTwice,
+    TooEasyTwice,
+
+    /** An eased session went as expected (or easy): the eased sessions return to their planned level. */
+    BackOnPlan,
+}
 
 /**
- * Every upcoming session of [type] ([sessionIds], in date order) moved by [delta] levels.
- * [before] and [after] are the next session's workout, for the note shown to the rider.
+ * Upcoming sessions of [type] that changed level ([sessionIds], in date order); [delta] is the change
+ * of the first. [before] and [after] are the first one's workout, for the note shown to the rider.
  */
 data class LevelChange(
     val type: SessionType,
@@ -67,11 +74,12 @@ data class Adaptation(val plan: TrainingPlan, val changes: List<LevelChange>)
  * |-----------------------------|-----------------------------|
  * | Struggled once              | at most the level struggled with |
  * | Struggled twice in a row    | at most one level below the last |
+ * | An eased session went as expected or easy | eased sessions back to their planned level ([PlannedSession.baseLevel]) |
  * | Too easy twice in a row     | at least two levels above the last (skips one) |
  *
- * All later sessions of the type move by the same number of levels, so the progression continues
- * from there. Only sessions with a template level change; types, days and weeks never do. Running
- * it again with the same outcomes changes nothing.
+ * Except for the return to the plan, all later sessions of the type move by the same number of
+ * levels, so the progression continues from there. Only sessions with a template level change;
+ * types, days and weeks never do. Running it again with the same outcomes changes nothing.
  */
 object PlanAdaptation {
     /**
@@ -151,25 +159,31 @@ object PlanAdaptation {
             val next = upcoming.firstOrNull() ?: continue
             val nextLevel = next.level!!
 
-            val (reason, target) = when {
+            /** Every upcoming session moves by the same number of levels, so that [next] lands on [target]. */
+            fun shifted(target: Int): Map<String, Int> {
+                val delta = target.coerceIn(0, levels - 1) - nextLevel
+                return upcoming.associate { it.id to (it.level!! + delta).coerceIn(0, levels - 1) }
+            }
+            val (reason, newLevels) = when {
                 verdict == OutcomeVerdict.TooHard && previous == OutcomeVerdict.TooHard ->
-                    AdaptReason.StruggledTwice to minOf(nextLevel, lastLevel - 1)
-                verdict == OutcomeVerdict.TooHard -> AdaptReason.StruggledOnce to minOf(nextLevel, lastLevel)
+                    AdaptReason.StruggledTwice to shifted(minOf(nextLevel, lastLevel - 1))
+                verdict == OutcomeVerdict.TooHard -> AdaptReason.StruggledOnce to shifted(minOf(nextLevel, lastLevel))
+                lastSession.adjustment < 0 && (verdict == OutcomeVerdict.AsExpected || verdict == OutcomeVerdict.TooEasy) ->
+                    AdaptReason.BackOnPlan to upcoming.filter { it.adjustment < 0 }.associate { it.id to it.baseLevel!! }
                 verdict == OutcomeVerdict.TooEasy && previous == OutcomeVerdict.TooEasy ->
-                    AdaptReason.TooEasyTwice to maxOf(nextLevel, lastLevel + 2)
+                    AdaptReason.TooEasyTwice to shifted(maxOf(nextLevel, lastLevel + 2))
                 else -> continue
             }
-            val delta = target.coerceIn(0, levels - 1) - nextLevel
-            if (delta == 0) continue
+            val changed = upcoming.filter { s -> newLevels[s.id]?.let { it != s.level } == true }
+            val first = changed.firstOrNull() ?: continue
 
-            val ids = upcoming.map { it.id }.toSet()
             val before = current
+            val ids = changed.map { it.id }.toSet()
             current = current.copy(weeks = current.weeks.map { w ->
-                w.copy(sessions = w.sessions.map { s ->
-                    if (s.id !in ids) s else regenerate(before, s, (s.level!! + delta).coerceIn(0, levels - 1))
-                })
+                w.copy(sessions = w.sessions.map { s -> if (s.id in ids) regenerate(before, s, newLevels.getValue(s.id)) else s })
             })
-            changes += LevelChange(type, reason, delta, upcoming.map { it.id }, next.workout, current.session(next.id)!!.workout)
+            val after = current.session(first.id)!!
+            changes += LevelChange(type, reason, after.level!! - first.level!!, changed.map { it.id }, first.workout, after.workout)
         }
         return Adaptation(current, changes)
     }

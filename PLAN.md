@@ -173,10 +173,11 @@ The plan stays the long-term frame. Each day is adjusted to how the rider feels,
 |---|---|
 | Struggled once: stopped during the intervals, intensity lowered for ≥ 25 % of the hard time, or RPE above the type's expected range | repeat that level |
 | Struggled twice in a row | one level below the last |
+| An eased session went as expected (or easy) | eased sessions back to their planned level |
 | Too easy twice in a row: completed, and intensity raised for ≥ 50 % of the hard time or RPE below the expected range | skip one level ahead |
 
 - A ride stopped before the first interval, or stopped early but rated below the expected range, does not count: the stop had another reason (time, interruption, a test). It is skipped like an amber day
-- Later sessions of the type move by the same number of levels, so the progression continues from there. Each change is shown with its reason and can be undone
+- Later sessions of the type move by the same number of levels, so the progression continues from there; the return to the plan puts each eased session back to its own planned level. Other rides that go as expected change nothing. Each change is shown with its reason and can be undone
 - Only sessions made from a template carry a level (generated plans; older stored plans get it by matching their workouts against the templates). Session types, weeks and recovery weeks never change automatically
 - Not planned for now: morning HRV measurement with the H9, wellness data from intervals.icu, a plan-free "workout of the day"
 

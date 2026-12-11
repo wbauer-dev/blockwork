@@ -55,9 +55,12 @@ private fun LevelChange.describe(nextDate: LocalDate?): String {
         AdaptReason.StruggledOnce -> "the last one was too hard"
         AdaptReason.StruggledTwice -> "the last two were too hard"
         AdaptReason.TooEasyTwice -> "the last two were easy"
+        AdaptReason.BackOnPlan -> "back to the plan, the eased one went well"
     }
     return if (before.name != after.name) {
         "Next ${type.title} session${nextDate?.let { ", ${it.dayLabel()}" } ?: ""}: ${before.name} → ${after.name} – $why."
+    } else if (reason == AdaptReason.BackOnPlan) {
+        "${type.title} sessions are $why."
     } else {
         "${type.title} sessions ${if (delta < 0) "eased" else "raised"} by ${plural(abs(delta), "step")} – $why."
     }
