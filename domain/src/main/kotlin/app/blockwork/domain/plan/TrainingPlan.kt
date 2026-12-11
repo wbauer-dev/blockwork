@@ -61,6 +61,8 @@ data class TrainingPlan(
     val goal: PlanGoal,
     val startDate: LocalDate,
     val weeks: List<PlanWeek>,
+    /** [LevelChange.key]s of adaptations the rider undid; [PlanAdaptation] does not apply them again. */
+    val dismissedAdaptations: Set<String> = emptySet(),
 ) {
     init {
         require(startDate.dayOfWeek == DayOfWeek.MONDAY) { "Plan must start on a Monday" }

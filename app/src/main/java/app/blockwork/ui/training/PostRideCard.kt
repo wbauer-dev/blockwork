@@ -50,17 +50,19 @@ private fun rpeLabel(rpe: Int): String = when (rpe) {
     else -> "Maximal"
 }
 
-private fun LevelChange.describe(nextDate: LocalDate?): String {
+private fun LevelChange.describe(firstDate: LocalDate?): String {
     val why = when (reason) {
         AdaptReason.StruggledOnce -> "the last one was too hard"
         AdaptReason.StruggledTwice -> "the last two were too hard"
         AdaptReason.TooEasyTwice -> "the last two were easy"
-        AdaptReason.BackOnPlan -> "back to the plan, the eased one went well"
+        AdaptReason.BackOnPlan -> "back toward the plan, the eased one went well"
     }
+    // The return toward the plan changes only eased sessions, so the first one changed need not be the next.
+    val which = if (reason == AdaptReason.BackOnPlan) "${type.title} session" else "Next ${type.title} session"
     return if (before.name != after.name) {
-        "Next ${type.title} session${nextDate?.let { ", ${it.dayLabel()}" } ?: ""}: ${before.name} → ${after.name} – $why."
+        "$which${firstDate?.let { ", ${it.dayLabel()}" } ?: ""}: ${before.name} → ${after.name} – $why."
     } else if (reason == AdaptReason.BackOnPlan) {
-        "${type.title} sessions are $why."
+        "${type.title} sessions moved $why."
     } else {
         "${type.title} sessions ${if (delta < 0) "eased" else "raised"} by ${plural(abs(delta), "step")} – $why."
     }

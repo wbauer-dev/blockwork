@@ -52,6 +52,7 @@ object PlanJson {
                     SessionDto(it.day.name, it.type.name, WorkoutJson.toFile(it.workout), it.id.takeIf { includeIds }, it.level, it.baseLevel.takeIf { b -> b != it.level })
                 })
             },
+            dismissedAdaptations = plan.dismissedAdaptations.sorted().takeIf { includeIds && it.isNotEmpty() },
         ),
     )
 
@@ -97,6 +98,7 @@ object PlanJson {
             goal = runCatching { PlanGoal.valueOf(file.goal) }.getOrDefault(PlanGoal.GeneralFitness),
             startDate = TrainingPlan.mondayOf(startMonday),
             weeks = weeks,
+            dismissedAdaptations = if (keepIds) file.dismissedAdaptations.orEmpty().toSet() else emptySet(),
         )
     }
 
@@ -104,6 +106,7 @@ object PlanJson {
         enumValues<E>().firstOrNull { it.name.equals(value, ignoreCase = true) }
             ?: throw WorkoutImportException("Unknown $what '$value'")
 
+    @OptIn(ExperimentalSerializationApi::class)
     @Serializable
     private data class PlanFile(
         val format: String = FORMAT,
@@ -111,6 +114,8 @@ object PlanJson {
         val name: String,
         val goal: String,
         val weeks: List<WeekDto>,
+        /** Only in stored plans, like session ids: [TrainingPlan.dismissedAdaptations]. */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val dismissedAdaptations: List<String>? = null,
     )
 
     @Serializable

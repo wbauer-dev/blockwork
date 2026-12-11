@@ -65,6 +65,15 @@ class PlanJsonProgressTest {
         assertThat(imported.sessions.map { it.level }).isEqualTo(plan.sessions.map { it.level })
     }
 
+    /** Undone adaptations are kept in storage only; exports and imports start without them. */
+    @Test fun dismissedAdaptationsOnlyInStorage() {
+        val dismissed = plan.copy(dismissedAdaptations = setOf("orig-w2-thu@2026-11-26/StruggledOnce"))
+        assertThat(PlanJson.decode(PlanJson.encode(dismissed, includeIds = true), "orig", plan.startDate, keepIds = true)).isEqualTo(dismissed)
+        assertThat(PlanJson.encode(dismissed)).doesNotContain("dismissed")
+        assertThat(PlanJson.encode(plan, includeIds = true)).doesNotContain("dismissed")
+        assertThat(PlanJson.decode(PlanJson.encode(dismissed, includeIds = true), "new", plan.startDate).dismissedAdaptations).isEmpty()
+    }
+
     /** An adapted plan keeps both levels, in storage and in exports; unadapted sessions store only one. */
     @Test fun adjustmentsSurviveStorageAndExport() {
         val outcomes = listOf(SessionOutcome("orig-w1-thu", plan.dateOf(plan.session("orig-w1-thu")!!), null, false, 1200, 0, 0, 7))

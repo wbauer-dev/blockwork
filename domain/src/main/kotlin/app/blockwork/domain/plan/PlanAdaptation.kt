@@ -44,13 +44,18 @@ enum class AdaptReason {
     StruggledTwice,
     TooEasyTwice,
 
-    /** An eased session went as expected (or easy): the eased sessions return to their planned level. */
+    /**
+     * An eased session went as expected (or easy): the eased sessions move one easing step back toward
+     * their planned level (at most one level less eased than the ridden one).
+     */
     BackOnPlan,
 }
 
 /**
  * Upcoming sessions of [type] that changed level ([sessionIds], in date order); [delta] is the change
  * of the first. [before] and [after] are the first one's workout, for the note shown to the rider.
+ * [key] names the ride and rule that caused it; an undone change is kept in
+ * [TrainingPlan.dismissedAdaptations] under this key so it does not come back.
  */
 data class LevelChange(
     val type: SessionType,
@@ -59,6 +64,7 @@ data class LevelChange(
     val sessionIds: List<String>,
     val before: Workout,
     val after: Workout,
+    val key: String,
 )
 
 /** [plan] is unchanged (and [changes] empty) when nothing needs adjusting. */
@@ -74,12 +80,14 @@ data class Adaptation(val plan: TrainingPlan, val changes: List<LevelChange>)
  * |-----------------------------|-----------------------------|
  * | Struggled once              | at most the level struggled with |
  * | Struggled twice in a row    | at most one level below the last |
- * | An eased session went as expected or easy | eased sessions back to their planned level ([PlannedSession.baseLevel]) |
+ * | An eased session went as expected or easy | eased sessions at most one level less eased than it, up to their planned level ([PlannedSession.baseLevel]) |
  * | Too easy twice in a row     | at least two levels above the last (skips one) |
  *
- * Except for the return to the plan, all later sessions of the type move by the same number of
- * levels, so the progression continues from there. Only sessions with a template level change;
- * types, days and weeks never do. Running it again with the same outcomes changes nothing.
+ * Except for the return toward the plan, all later sessions of the type move by the same number of
+ * levels, so the progression continues from there. An eased ride rated easy counts once: for the
+ * return toward the plan, not again as the first of two easy rides. Only sessions with a template
+ * level change; types, days and weeks never do. Running it again with the same outcomes changes
+ * nothing, and changes listed in [TrainingPlan.dismissedAdaptations] (undone by the rider) are skipped.
  */
 object PlanAdaptation {
     /**
@@ -147,7 +155,7 @@ object PlanAdaptation {
                 .sortedBy { it.first.date }
             val (last, lastSession, verdict) = counted.lastOrNull() ?: continue
             val lastLevel = lastSession.level!!
-            val previous = counted.getOrNull(counted.size - 2)?.third
+            val (_, previousSession, previous) = counted.getOrNull(counted.size - 2) ?: Triple(null, null, null)
 
             val upcoming = current.sessions
                 .filter { s ->
@@ -164,16 +172,31 @@ object PlanAdaptation {
                 val delta = target.coerceIn(0, levels - 1) - nextLevel
                 return upcoming.associate { it.id to (it.level!! + delta).coerceIn(0, levels - 1) }
             }
+            /**
+             * Undoes one easing step: upcoming sessions end up at most one level less eased than the
+             * ridden one (never above their planned level). Depends only on the ridden session, so it is stable.
+             */
+            val backTowardPlan = if (lastSession.adjustment < 0) {
+                val allowed = lastSession.adjustment + 1
+                upcoming.filter { it.adjustment < allowed }
+                    .associate { it.id to (it.baseLevel!! + allowed).coerceIn(0, levels - 1) }
+                    .filter { (id, level) -> level != current.session(id)!!.level }
+            } else {
+                emptyMap()
+            }
+            val wentWell = verdict == OutcomeVerdict.AsExpected || verdict == OutcomeVerdict.TooEasy
             val (reason, newLevels) = when {
                 verdict == OutcomeVerdict.TooHard && previous == OutcomeVerdict.TooHard ->
                     AdaptReason.StruggledTwice to shifted(minOf(nextLevel, lastLevel - 1))
                 verdict == OutcomeVerdict.TooHard -> AdaptReason.StruggledOnce to shifted(minOf(nextLevel, lastLevel))
-                lastSession.adjustment < 0 && (verdict == OutcomeVerdict.AsExpected || verdict == OutcomeVerdict.TooEasy) ->
-                    AdaptReason.BackOnPlan to upcoming.filter { it.adjustment < 0 }.associate { it.id to it.baseLevel!! }
-                verdict == OutcomeVerdict.TooEasy && previous == OutcomeVerdict.TooEasy ->
+                wentWell && backTowardPlan.isNotEmpty() -> AdaptReason.BackOnPlan to backTowardPlan
+                // An eased ride rated easy already brought the plan back toward its level; it does not count twice.
+                verdict == OutcomeVerdict.TooEasy && previous == OutcomeVerdict.TooEasy && previousSession!!.adjustment >= 0 ->
                     AdaptReason.TooEasyTwice to shifted(maxOf(nextLevel, lastLevel + 2))
                 else -> continue
             }
+            val key = "${last.sessionId}@${last.date}/${reason.name}"
+            if (key in current.dismissedAdaptations) continue
             val changed = upcoming.filter { s -> newLevels[s.id]?.let { it != s.level } == true }
             val first = changed.firstOrNull() ?: continue
 
@@ -183,7 +206,7 @@ object PlanAdaptation {
                 w.copy(sessions = w.sessions.map { s -> if (s.id in ids) regenerate(before, s, newLevels.getValue(s.id)) else s })
             })
             val after = current.session(first.id)!!
-            changes += LevelChange(type, reason, after.level!! - first.level!!, changed.map { it.id }, first.workout, after.workout)
+            changes += LevelChange(type, reason, after.level!! - first.level!!, changed.map { it.id }, first.workout, after.workout, key)
         }
         return Adaptation(current, changes)
     }

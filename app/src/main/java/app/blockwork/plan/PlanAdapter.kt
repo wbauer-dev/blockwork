@@ -30,6 +30,14 @@ class PlanAdapter @Inject constructor(
         return AppliedAdaptation(plan, adaptation.changes)
     }
 
-    /** False if the plan was ended or replaced meanwhile. */
-    suspend fun undo(applied: AppliedAdaptation): Boolean = plans.update(applied.before)
+    /**
+     * The rider undid [applied]: restores the plan and remembers the changes as dismissed, so later
+     * runs do not apply them again. False if the plan was ended or replaced meanwhile.
+     */
+    suspend fun undo(applied: AppliedAdaptation): Boolean = plans.update(
+        applied.before.copy(dismissedAdaptations = applied.before.dismissedAdaptations + applied.changes.map { it.key }),
+    )
+
+    /** Restores the plan without dismissing anything, to run [adapt] again on a changed answer. */
+    suspend fun revert(applied: AppliedAdaptation): Boolean = plans.update(applied.before)
 }

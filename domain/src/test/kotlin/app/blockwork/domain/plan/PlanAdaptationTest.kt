@@ -127,15 +127,74 @@ class PlanAdaptationTest {
         assertThat(again.plan).isEqualTo(a.plan)
     }
 
-    /** Back on plan after an easy eased session; easy again at the planned level raises as usual. */
-    @Test fun easyAgainAfterReturnRaises() {
+    /** The eased ride rated easy counts once: it brings the plan back, but is not the first of two easy rides. */
+    @Test fun easyEasedRideCountsOnce() {
         val back = easedThenRode(rpe = 4).plan
-        val outcomes = listOf(outcome(week1, finished = false), outcome(week2, rpe = 4), outcome("p-w3-thu", rpe = 4))
-        val a = PlanAdaptation.adapt(back, LocalDate.of(2026, 12, 4), ridesFor(outcomes), outcomes)
+        val afterW3 = listOf(outcome(week1, finished = false), outcome(week2, rpe = 4), outcome("p-w3-thu", rpe = 4))
+        val once = PlanAdaptation.adapt(back, LocalDate.of(2026, 12, 4), ridesFor(afterW3), afterW3)
+        assertThat(once.changes).isEmpty()
+
+        // Easy again at the planned level: now two easy rides in a row raise as usual.
+        val afterW5 = afterW3 + outcome("p-w5-tue", rpe = 4)
+        val a = PlanAdaptation.adapt(back, LocalDate.of(2026, 12, 16), ridesFor(afterW5), afterW5)
         assertThat(a.changes.single().reason).isEqualTo(AdaptReason.TooEasyTwice)
-        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 0, 2, 4, 5, 6))
-        assertThat(a.plan.sessions.filter { it.type == SessionType.Threshold }.map { it.adjustment })
-            .isEqualTo(listOf(0, -1, 0, 1, 1, 1))
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 0, 2, 3, 5, 6))
+    }
+
+    /** Struggled twice (eased by two), then one good eased ride: one easing step back, not all the way to the plan. */
+    @Test fun backTowardPlanUndoesOneStep() {
+        val w1 = outcome(week1, finished = false)
+        val once = PlanAdaptation.adapt(plan, LocalDate.of(2026, 11, 20), emptyList(), listOf(w1)).plan
+        val w2 = outcome(week2, finished = false)
+        val twice = PlanAdaptation.adapt(once, friday, ridesFor(listOf(w1, w2)), listOf(w1, w2)).plan
+        assertThat(twice.thresholdLevels()).isEqualTo(listOf(0, 0, 0, 1, 2, 3))
+
+        val outcomes = listOf(w1, w2, outcome("p-w3-thu", rpe = 7))
+        val a = PlanAdaptation.adapt(twice, LocalDate.of(2026, 12, 4), ridesFor(outcomes), outcomes)
+        assertThat(a.changes.single().reason).isEqualTo(AdaptReason.BackOnPlan)
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 0, 0, 2, 3, 4))
+        assertThat(PlanAdaptation.adapt(a.plan, LocalDate.of(2026, 12, 4), ridesFor(outcomes), outcomes).changes).isEmpty()
+
+        // The next good ride, still eased by one, brings the rest back to the plan.
+        val more = outcomes + outcome("p-w5-tue", rpe = 7)
+        val b = PlanAdaptation.adapt(a.plan, LocalDate.of(2026, 12, 16), ridesFor(more), more)
+        assertThat(b.changes.single().reason).isEqualTo(AdaptReason.BackOnPlan)
+        assertThat(b.plan.thresholdLevels()).isEqualTo(listOf(0, 0, 0, 2, 4, 5))
+    }
+
+    /** An easy eased ride with no eased session left to bring back still counts as the second of two easy rides. */
+    @Test fun nothingToBringBackFallsThroughToTooEasyTwice() {
+        // Week 2 eased to level 1 (planned 2); every upcoming threshold is as planned.
+        val custom = plan.copy(weeks = plan.weeks.map { w ->
+            w.copy(sessions = w.sessions.map { s ->
+                when (s.id) {
+                    week1 -> s.copy(level = 1, baseLevel = 1)
+                    week2 -> s.copy(level = 1, baseLevel = 2)
+                    else -> s
+                }
+            })
+        })
+        val outcomes = listOf(outcome(week1, rpe = 4), outcome(week2, rpe = 4))
+        val a = PlanAdaptation.adapt(custom, friday, ridesFor(outcomes), outcomes)
+        assertThat(a.changes.single().reason).isEqualTo(AdaptReason.TooEasyTwice)
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(1, 1, 3, 4, 5, 6))
+    }
+
+    /** An undone change (its key dismissed in the plan) does not come back on later runs; new rides still adapt. */
+    @Test fun dismissedChangeStaysUndone() {
+        val outcomes = listOf(outcome(week1), outcome(week2, finished = false))
+        val change = PlanAdaptation.adapt(plan, friday, ridesFor(outcomes), outcomes).changes.single()
+        assertThat(change.key).isEqualTo("p-w2-thu@2026-11-26/StruggledOnce")
+        val dismissed = plan.copy(dismissedAdaptations = setOf(change.key))
+
+        val again = PlanAdaptation.adapt(dismissed, LocalDate.of(2026, 12, 1), ridesFor(outcomes), outcomes)
+        assertThat(again.changes).isEmpty()
+        assertThat(again.plan).isEqualTo(dismissed)
+
+        val later = outcomes + outcome("p-w3-thu", finished = false)
+        val a = PlanAdaptation.adapt(dismissed, LocalDate.of(2026, 12, 4), ridesFor(later), later)
+        assertThat(a.changes.single().reason).isEqualTo(AdaptReason.StruggledTwice)
+        assertThat(a.plan.dismissedAdaptations).isEqualTo(setOf(change.key))
     }
 
     @Test fun tooEasyOnceChangesNothing() {

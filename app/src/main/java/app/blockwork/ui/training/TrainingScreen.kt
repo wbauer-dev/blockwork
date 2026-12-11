@@ -162,7 +162,7 @@ class TrainingViewModel @Inject constructor(
                     _postRide.value = ui.copy(rpe = rpe)
                     return@withLock
                 }
-                ui.applied?.takeIf { !ui.undone }?.let { planAdapter.undo(it) }
+                ui.applied?.takeIf { !ui.undone }?.let { planAdapter.revert(it) }
                 _postRide.value = ui.copy(rpe = rpe, adapted = true, applied = planAdapter.adapt(), undone = false)
             }
         }
