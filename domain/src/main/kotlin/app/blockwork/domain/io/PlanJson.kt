@@ -6,6 +6,7 @@ import app.blockwork.domain.plan.PlannedSession
 import app.blockwork.domain.plan.SessionType
 import app.blockwork.domain.plan.TrainingPlan
 import app.blockwork.domain.plan.WeekKind
+import app.blockwork.domain.plan.WorkoutTemplates
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -48,7 +49,7 @@ object PlanJson {
             goal = plan.goal.name,
             weeks = plan.weeks.map { w ->
                 WeekDto(w.kind.name, w.sessions.map {
-                    SessionDto(it.day.name, it.type.name, WorkoutJson.toFile(it.workout), it.id.takeIf { includeIds })
+                    SessionDto(it.day.name, it.type.name, WorkoutJson.toFile(it.workout), it.id.takeIf { includeIds }, it.level)
                 })
             },
         ),
@@ -76,7 +77,10 @@ object PlanJson {
                 val type = enumOrFail<SessionType>(s.type, "session type")
                 // The workout format has no FTP test flag; the session type carries it.
                 val workout = WorkoutJson.fromFile(s.workout, id).let { if (type == SessionType.FtpTest) it.copy(isFtpTest = true) else it }
-                PlannedSession(id, index, day, type, workout)
+                // Files written before sessions carried their level: recognise template workouts.
+                val levels = WorkoutTemplates.levels(type)
+                val level = if (levels == null) null else s.level?.takeIf { it in 0 until levels } ?: WorkoutTemplates.levelOf(type, workout)
+                PlannedSession(id, index, day, type, workout, level)
             }
             if (sessions.map { it.day }.distinct().size != sessions.size) {
                 throw WorkoutImportException("Week ${index + 1} has two sessions on the same day")
@@ -119,5 +123,7 @@ object PlanJson {
         val workout: WorkoutJson.WorkoutFile,
         /** Only present in stored plans (see class doc); omitted from exports. */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val id: String? = null,
+        /** Template progression level of interval sessions ([PlannedSession.level]). */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val level: Int? = null,
     )
 }

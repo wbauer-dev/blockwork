@@ -1,0 +1,163 @@
+package app.blockwork.domain.plan
+
+import app.blockwork.domain.training.ReadinessLevel
+import com.google.common.truth.Truth.assertThat
+import org.junit.Test
+import java.time.DayOfWeek.SATURDAY
+import java.time.DayOfWeek.THURSDAY
+import java.time.DayOfWeek.TUESDAY
+import java.time.LocalDate
+
+/**
+ * 8-week FTP build plan from Mon 16 Nov 2026 (Tue/Thu/Sat). Threshold sessions at levels 0–5:
+ * Thu of weeks 1–3 (26 Nov = week 2), then the Tuesdays of weeks 5–7. Synthetic outcomes only.
+ */
+class PlanAdaptationTest {
+    private val plan = PlanGenerator.generate(
+        PlanRequest(PlanGoal.FtpBuild, 8, setOf(TUESDAY, THURSDAY, SATURDAY), 60, LocalDate.of(2026, 11, 16)),
+        "p",
+    )
+    private val thresholds = plan.sessions.filter { it.type == SessionType.Threshold }
+    private val week1 = "p-w1-thu"
+    private val week2 = "p-w2-thu"
+    private val friday = LocalDate.of(2026, 11, 27)
+
+    private fun outcome(
+        id: String,
+        finished: Boolean = true,
+        rpe: Int? = 7,
+        readiness: ReadinessLevel? = ReadinessLevel.Green,
+        raisedSec: Int = 0,
+        loweredSec: Int = 0,
+        date: LocalDate = plan.dateOf(plan.session(id)!!),
+    ) = SessionOutcome(id, date, readiness, finished, hardSec = 1200, raisedSec = raisedSec, loweredSec = loweredSec, rpe = rpe)
+
+    private fun ridesFor(outcomes: List<SessionOutcome>) =
+        outcomes.mapIndexed { i, o -> LinkedRide(o.sessionId, i.toLong(), if (o.finished) 3600 else 1200, o.finished) }
+
+    private fun adapt(vararg outcomes: SessionOutcome, today: LocalDate = friday) =
+        PlanAdaptation.adapt(plan, today, ridesFor(outcomes.toList()), outcomes.toList())
+
+    private fun TrainingPlan.thresholdLevels() = sessions.filter { it.type == SessionType.Threshold }.map { it.level }
+
+    @Test fun planAsAssumed() {
+        assertThat(thresholds.map { it.id }).isEqualTo(listOf("p-w1-thu", "p-w2-thu", "p-w3-thu", "p-w5-tue", "p-w6-tue", "p-w7-tue"))
+        assertThat(plan.thresholdLevels()).isEqualTo(listOf(0, 1, 2, 3, 4, 5))
+    }
+
+    @Test fun asExpectedChangesNothing() {
+        val a = adapt(outcome(week1), outcome(week2))
+        assertThat(a.changes).isEmpty()
+        assertThat(a.plan).isEqualTo(plan)
+    }
+
+    /** Stopped early once: the next threshold repeats level 1, later ones follow one level lower. */
+    @Test fun struggledOnceRepeatsTheLevel() {
+        val a = adapt(outcome(week1), outcome(week2, finished = false))
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 1, 1, 2, 3, 4))
+        val change = a.changes.single()
+        assertThat(change.type).isEqualTo(SessionType.Threshold)
+        assertThat(change.reason).isEqualTo(AdaptReason.StruggledOnce)
+        assertThat(change.delta).isEqualTo(-1)
+        assertThat(change.sessionIds).isEqualTo(listOf("p-w3-thu", "p-w5-tue", "p-w6-tue", "p-w7-tue"))
+        assertThat(change.before.name).isEqualTo("Threshold 4×8")
+        assertThat(change.after.name).isEqualTo("Threshold 3×8")
+
+        // Workouts are rebuilt from the template; ids, days, other sessions stay.
+        val w3 = a.plan.session("p-w3-thu")!!
+        assertThat(w3.workout).isEqualTo(WorkoutTemplates.create(SessionType.Threshold, 1, 60, w3.id, "Week 3 of 8 (build)."))
+        assertThat(a.plan.sessions.map { it.id to a.plan.dateOf(it) }).isEqualTo(plan.sessions.map { it.id to plan.dateOf(it) })
+        assertThat(a.plan.sessions.filter { it.type != SessionType.Threshold })
+            .isEqualTo(plan.sessions.filter { it.type != SessionType.Threshold })
+    }
+
+    @Test fun struggledTwiceStepsBack() {
+        val a = adapt(outcome(week1, loweredSec = 300), outcome(week2, rpe = 9))
+        assertThat(a.changes.single().reason).isEqualTo(AdaptReason.StruggledTwice)
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 1, 0, 1, 2, 3))
+    }
+
+    @Test fun tooEasyTwiceSkipsALevel() {
+        val a = adapt(outcome(week1, rpe = 5), outcome(week2, rpe = null, raisedSec = 600))
+        assertThat(a.changes.single().reason).isEqualTo(AdaptReason.TooEasyTwice)
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 1, 3, 4, 5, 6))
+    }
+
+    @Test fun tooEasyOnceChangesNothing() {
+        assertThat(adapt(outcome(week1), outcome(week2, rpe = 4)).changes).isEmpty()
+    }
+
+    /** Amber and red days say nothing about the plan; rides without check-in count. */
+    @Test fun onlyGreenOrUncheckedRidesCount() {
+        assertThat(adapt(outcome(week1), outcome(week2, finished = false, readiness = ReadinessLevel.Amber)).changes).isEmpty()
+        assertThat(adapt(outcome(week1), outcome(week2, finished = false, readiness = ReadinessLevel.Red)).changes).isEmpty()
+        assertThat(adapt(outcome(week1), outcome(week2, finished = false, readiness = null)).changes).hasSize(1)
+        // The amber ride is skipped, so the two struggled green rides around it are "in a row".
+        val w3 = LocalDate.of(2026, 12, 3)
+        val a = adapt(
+            outcome(week1, finished = false),
+            outcome(week2, readiness = ReadinessLevel.Amber, rpe = 3),
+            outcome("p-w3-thu", finished = false),
+            today = w3.plusDays(1),
+        )
+        assertThat(a.changes.single().reason).isEqualTo(AdaptReason.StruggledTwice)
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 1, 2, 1, 2, 3))
+    }
+
+    /** A retry of the same session replaces the first attempt. */
+    @Test fun latestRideOfASessionCounts() {
+        val stopped = outcome(week2, finished = false)
+        val retry = outcome(week2, date = friday)
+        assertThat(adapt(outcome(week1), stopped, retry).changes).isEmpty()
+        assertThat(adapt(outcome(week1), retry, stopped.copy(date = friday)).changes).hasSize(1)
+    }
+
+    @Test fun runningAgainChangesNothing() {
+        val outcomes = listOf(outcome(week1, finished = false), outcome(week2, finished = false))
+        val once = PlanAdaptation.adapt(plan, friday, ridesFor(outcomes), outcomes)
+        val twice = PlanAdaptation.adapt(once.plan, friday, ridesFor(outcomes), outcomes)
+        assertThat(twice.changes).isEmpty()
+        assertThat(twice.plan).isEqualTo(once.plan)
+    }
+
+    /** Sessions before today stay, even if missed; the next one ahead is adjusted. */
+    @Test fun pastSessionsStay() {
+        val a = adapt(outcome(week1), outcome(week2, finished = false), today = LocalDate.of(2026, 12, 4))
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 1, 2, 1, 2, 3))
+        assertThat(a.changes.single().sessionIds).isEqualTo(listOf("p-w5-tue", "p-w6-tue", "p-w7-tue"))
+    }
+
+    /** Levels stay within the table: no step below level 0. */
+    @Test fun levelsStayInRange() {
+        val a = adapt(outcome(week1, finished = false), today = LocalDate.of(2026, 11, 20))
+        assertThat(a.plan.thresholdLevels()).isEqualTo(listOf(0, 0, 1, 2, 3, 4))
+        val b = PlanAdaptation.adapt(a.plan, LocalDate.of(2026, 11, 27), emptyList(), listOf(outcome(week1, finished = false), outcome(week2, finished = false)))
+        assertThat(b.plan.thresholdLevels()).isEqualTo(listOf(0, 0, 0, 1, 2, 3))
+    }
+
+    @Test fun sessionsWithoutLevelStay() {
+        val imported = plan.copy(weeks = plan.weeks.map { w -> w.copy(sessions = w.sessions.map { it.copy(level = null) }) })
+        val outcomes = listOf(outcome(week1, finished = false), outcome(week2, finished = false))
+        val a = PlanAdaptation.adapt(imported, friday, ridesFor(outcomes), outcomes)
+        assertThat(a.changes).isEmpty()
+        assertThat(a.plan).isEqualTo(imported)
+    }
+
+    @Test fun verdicts() {
+        fun v(o: SessionOutcome) = PlanAdaptation.verdict(SessionType.Threshold, o)
+        assertThat(v(outcome(week1))).isEqualTo(OutcomeVerdict.AsExpected)
+        assertThat(v(outcome(week1, rpe = null))).isEqualTo(OutcomeVerdict.AsExpected)
+        assertThat(v(outcome(week1, finished = false))).isEqualTo(OutcomeVerdict.TooHard)
+        assertThat(v(outcome(week1, loweredSec = 299))).isEqualTo(OutcomeVerdict.AsExpected)
+        assertThat(v(outcome(week1, loweredSec = 300))).isEqualTo(OutcomeVerdict.TooHard)
+        assertThat(v(outcome(week1, rpe = 9))).isEqualTo(OutcomeVerdict.TooHard)
+        assertThat(v(outcome(week1, rpe = 5))).isEqualTo(OutcomeVerdict.TooEasy)
+        assertThat(v(outcome(week1, raisedSec = 600))).isEqualTo(OutcomeVerdict.TooEasy)
+        // Struggling wins over a raised intensity.
+        assertThat(v(outcome(week1, raisedSec = 600, rpe = 10))).isEqualTo(OutcomeVerdict.TooHard)
+        // Too little hard time: intensity changes do not count.
+        assertThat(v(outcome(week1, raisedSec = 200).copy(hardSec = 200))).isEqualTo(OutcomeVerdict.AsExpected)
+        // RPE is judged per type: 9 is fine for VO2max.
+        assertThat(PlanAdaptation.verdict(SessionType.Vo2Max, outcome(week1, rpe = 9))).isEqualTo(OutcomeVerdict.AsExpected)
+    }
+}

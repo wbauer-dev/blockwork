@@ -81,6 +81,12 @@ object FtpCheck {
     /** A sample counts as steady only when power is this close to the target. */
     const val ON_TARGET = 0.08
     const val HARD_FTP = 0.88
+    /** A ride needs this much hard time for its intensity changes to count. */
+    const val MIN_HARD_SEC = 300
+    /** Intensity raised for at least this share of the hard time: the workout was too easy. */
+    const val RAISED_SHARE = 0.5
+    /** Intensity lowered for at least this share of the hard time: the workout was too hard. */
+    const val LOWERED_SHARE = 0.25
 
     const val RECENT_DAYS = 21L
     const val BASELINE_DAYS = 63L
@@ -209,10 +215,10 @@ object FtpCheck {
     }
 
     private fun intensityTrend(rides: List<RideFingerprint>): IntensityTrend? {
-        val hard = rides.filter { !it.isFtpTest && it.hardSec >= 300 }.sortedBy { it.date }.takeLast(LAST_HARD_RIDES)
+        val hard = rides.filter { !it.isFtpTest && it.hardSec >= MIN_HARD_SEC }.sortedBy { it.date }.takeLast(LAST_HARD_RIDES)
         if (hard.size < 2) return null
-        val raised = hard.count { it.raisedSec >= it.hardSec * 0.5 }
-        val lowered = hard.count { it.loweredSec >= it.hardSec * 0.25 || !it.completed }
+        val raised = hard.count { it.raisedSec >= it.hardSec * RAISED_SHARE }
+        val lowered = hard.count { it.loweredSec >= it.hardSec * LOWERED_SHARE || !it.completed }
         val direction = when {
             raised >= 2 && lowered == 0 -> Direction.Up
             lowered >= 2 && raised == 0 -> Direction.Down

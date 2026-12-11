@@ -51,21 +51,58 @@ object WorkoutTemplates {
     private const val SHORT_ON_SEC = 30
     private const val SHORT_OFF_SEC = 15
     private const val SET_REST_SEC = 180
+    private const val REDUCED_NOTE = "Lighter version for today:"
 
-    fun create(type: SessionType, level: Int, minutes: Int, id: String, context: String): Workout = when (type) {
+    /**
+     * [reduced] (interval sessions only): one interval less – one set less for 30/15 – at the same
+     * intensity and total duration; a single interval gets a third shorter instead.
+     */
+    fun create(
+        type: SessionType,
+        level: Int,
+        minutes: Int,
+        id: String,
+        context: String,
+        reduced: Boolean = false,
+    ): Workout = when (type) {
         SessionType.Endurance -> endurance(id, minutes, level, "Endurance", context)
         SessionType.LongRide -> endurance(id, minutes, level, "Long ride", context)
         SessionType.Recovery -> steady(id, "Recovery spin $minutes min", minutes, 0.50, "$context Very easy spin to recover.")
-        SessionType.Tempo -> intervals(id, "Tempo", tempo, level, minutes, context)
-        SessionType.SweetSpot -> intervals(id, "Sweet spot", sweetSpot, level, minutes, context)
-        SessionType.Threshold -> intervals(id, "Threshold", threshold, level, minutes, context)
-        SessionType.Vo2Max -> intervals(id, "VO2max", vo2max, level, minutes, context)
-        SessionType.LongIntervals -> intervals(id, "Long intervals", longIntervals, level, minutes, context)
-        SessionType.ShortIntervals -> shortIntervals(id, level, minutes, context)
+        SessionType.Tempo -> intervals(id, "Tempo", tempo, level, minutes, context, reduced)
+        SessionType.SweetSpot -> intervals(id, "Sweet spot", sweetSpot, level, minutes, context, reduced)
+        SessionType.Threshold -> intervals(id, "Threshold", threshold, level, minutes, context, reduced)
+        SessionType.Vo2Max -> intervals(id, "VO2max", vo2max, level, minutes, context, reduced)
+        SessionType.LongIntervals -> intervals(id, "Long intervals", longIntervals, level, minutes, context, reduced)
+        SessionType.ShortIntervals -> shortIntervals(id, level, minutes, context, reduced)
         SessionType.FtpTest -> BuiltInWorkouts.rampTest.copy(
             id = id,
             description = "$context ${BuiltInWorkouts.rampTest.description}",
         )
+    }
+
+    /** Number of progression levels of an interval session type; null for types without progression. */
+    fun levels(type: SessionType): Int? = when (type) {
+        SessionType.Tempo -> tempo.size
+        SessionType.SweetSpot -> sweetSpot.size
+        SessionType.Threshold -> threshold.size
+        SessionType.Vo2Max -> vo2max.size
+        SessionType.LongIntervals -> longIntervals.size
+        SessionType.ShortIntervals -> shortIntervals.size
+        SessionType.Endurance, SessionType.LongRide, SessionType.Recovery, SessionType.FtpTest -> null
+    }
+
+    /**
+     * The lowest level whose template has exactly the segments of [workout] (same duration), or null.
+     * Gives plans stored before sessions carried their level a level again. Short sessions can make
+     * neighbouring levels identical; the lowest is the cautious choice.
+     */
+    fun levelOf(type: SessionType, workout: Workout): Int? {
+        val count = levels(type) ?: return null
+        val seconds = workout.durationSec
+        if (seconds <= 0 || seconds % 60 != 0) return null
+        return (0 until count).firstOrNull { level ->
+            create(type, level, seconds / 60, workout.id, "").segments == workout.segments
+        }
     }
 
     private fun endurance(id: String, minutes: Int, level: Int, title: String, context: String): Workout {
@@ -91,11 +128,24 @@ object WorkoutTemplates {
         segments = listOf(Segment.Steady(minutes * 60, pct, "Easy")),
     )
 
-    private fun intervals(id: String, title: String, table: List<Prog>, level: Int, minutes: Int, context: String): Workout {
+    private fun intervals(
+        id: String,
+        title: String,
+        table: List<Prog>,
+        level: Int,
+        minutes: Int,
+        context: String,
+        reduced: Boolean,
+    ): Workout {
         val warm = (if (minutes >= 45) 10 else 8) * 60
         val cool = 5 * 60
         val available = minutes * 60 - warm - cool
-        val p = fit(table[level.coerceIn(0, table.lastIndex)], available)
+        val planned = fit(table[level.coerceIn(0, table.lastIndex)], available)
+        val p = if (!reduced) planned else if (planned.reps > 1) {
+            planned.copy(reps = planned.reps - 1)
+        } else {
+            planned.copy(repMin = max(1, (planned.repMin * 2.0 / 3).roundToInt()))
+        }
         val main = p.reps * p.repMin * 60 + (p.reps - 1) * p.restMin * 60
         val filler = available - main
         val segments = buildList {
@@ -114,16 +164,22 @@ object WorkoutTemplates {
             id = id,
             name = "$title ${p.reps}×${p.repMin}",
             description = "$context ${p.reps} × ${p.repMin} min at ${pctText(p.pct)} FTP" +
-                (if (p.reps > 1) " with ${p.restMin} min easy between." else "."),
+                (if (p.reps > 1) " with ${p.restMin} min easy between." else ".") +
+                (if (!reduced) "" else if (planned.reps > 1) " $REDUCED_NOTE one interval less." else " $REDUCED_NOTE a shorter interval."),
             segments = segments,
         )
     }
 
-    private fun shortIntervals(id: String, level: Int, minutes: Int, context: String): Workout {
+    private fun shortIntervals(id: String, level: Int, minutes: Int, context: String, reduced: Boolean): Workout {
         val warm = (if (minutes >= 45) 10 else 8) * 60
         val cool = 5 * 60
         val available = minutes * 60 - warm - cool
-        val p = fitSets(shortIntervals[level.coerceIn(0, shortIntervals.lastIndex)], available)
+        val planned = fitSets(shortIntervals[level.coerceIn(0, shortIntervals.lastIndex)], available)
+        val p = if (!reduced) planned else if (planned.sets > 1) {
+            planned.copy(sets = planned.sets - 1)
+        } else {
+            planned.copy(reps = max(1, (planned.reps * 2.0 / 3).roundToInt()))
+        }
         val filler = available - setsDuration(p)
         val set = Segment.Repeat(
             p.reps,
@@ -143,7 +199,8 @@ object WorkoutTemplates {
             name = "30/15 intervals ${p.sets}×${p.reps}",
             description = "$context ${p.sets} " + (if (p.sets == 1) "set" else "sets") +
                 " of ${p.reps} × (30 s at ${pctText(p.pct)} / 15 s easy)" +
-                (if (p.sets > 1) ", ${SET_REST_SEC / 60} min easy between sets." else "."),
+                (if (p.sets > 1) ", ${SET_REST_SEC / 60} min easy between sets." else ".") +
+                (if (!reduced) "" else if (planned.sets > 1) " $REDUCED_NOTE one set less." else " $REDUCED_NOTE fewer repeats."),
             segments = segments,
         )
     }

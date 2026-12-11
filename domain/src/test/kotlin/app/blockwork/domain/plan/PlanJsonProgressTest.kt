@@ -57,6 +57,35 @@ class PlanJsonProgressTest {
         assertThat(stored).isEqualTo(plan)
     }
 
+    @Test fun levelsSurviveStorageAndExport() {
+        assertThat(plan.sessions.mapNotNull { it.level }).isNotEmpty()
+        val stored = PlanJson.decode(PlanJson.encode(plan, includeIds = true), "orig", plan.startDate, keepIds = true)
+        assertThat(stored.sessions.map { it.level }).isEqualTo(plan.sessions.map { it.level })
+        val imported = PlanJson.decode(PlanJson.encode(plan), "new", plan.startDate)
+        assertThat(imported.sessions.map { it.level }).isEqualTo(plan.sessions.map { it.level })
+    }
+
+    /** Plans stored before sessions carried a level get it back from their template workouts. */
+    @Test fun missingLevelsAreRecognisedFromTheWorkouts() {
+        val legacy = PlanJson.encode(plan, includeIds = true).replace(Regex(""","level":\d+"""), "")
+        assertThat(legacy).doesNotContain("\"level\"")
+        val stored = PlanJson.decode(legacy, "orig", plan.startDate, keepIds = true)
+        assertThat(stored).isEqualTo(plan)
+    }
+
+    /** Hand-made sessions match no template and stay without level; out-of-range levels are not trusted. */
+    @Test fun foreignWorkoutsGetNoLevel() {
+        val threshold = plan.sessions.first { it.type == SessionType.Threshold }
+        val foreign = threshold.copy(workout = threshold.workout.copy(segments = threshold.workout.segments.dropLast(1)), level = null)
+        val edited = plan.copy(weeks = plan.weeks.map { w -> w.copy(sessions = w.sessions.map { if (it.id == threshold.id) foreign else it }) })
+        val decoded = PlanJson.decode(PlanJson.encode(edited, includeIds = true), "orig", plan.startDate, keepIds = true)
+        assertThat(decoded.session(threshold.id)!!.level).isNull()
+
+        val bogus = PlanJson.encode(plan, includeIds = true).replace(Regex(""""level":\d+"""), "\"level\":99")
+        val fixed = PlanJson.decode(bogus, "orig", plan.startDate, keepIds = true)
+        assertThat(fixed.sessions.map { it.level }).isEqualTo(plan.sessions.map { it.level })
+    }
+
     /** A ramp test started from a stored plan must still offer the FTP estimate afterwards. */
     @Test fun ftpTestFlagSurvivesRoundTrip() {
         assertThat(plan.sessions.filter { it.workout.isFtpTest }.map { it.type }.distinct()).containsExactly(SessionType.FtpTest)

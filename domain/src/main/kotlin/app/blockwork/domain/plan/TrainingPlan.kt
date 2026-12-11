@@ -39,6 +39,12 @@ data class PlannedSession(
     val day: DayOfWeek,
     val type: SessionType,
     val workout: Workout,
+    /**
+     * Progression level of an interval session made by [WorkoutTemplates] (see [WorkoutTemplates.levels]);
+     * null for other session types and for workouts that match no template. Lets the plan adapt the
+     * session to how earlier ones went.
+     */
+    val level: Int? = null,
 )
 
 data class PlanWeek(val index: Int, val kind: WeekKind, val sessions: List<PlannedSession>)

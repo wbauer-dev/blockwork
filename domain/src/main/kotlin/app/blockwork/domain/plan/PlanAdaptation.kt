@@ -1,0 +1,151 @@
+package app.blockwork.domain.plan
+
+import app.blockwork.domain.Workout
+import app.blockwork.domain.training.FtpCheck
+import app.blockwork.domain.training.ReadinessLevel
+import java.time.LocalDate
+
+/** How one ride of a planned session went; the app builds it from the ride, its check-in and the RPE answer. */
+data class SessionOutcome(
+    val sessionId: String,
+    val date: LocalDate,
+    /** Readiness at the check-in before the ride; null = no check-in. */
+    val readiness: ReadinessLevel?,
+    /** Done by the [PlanProgress] rule: ran to the end or at least 80 % of the planned duration. */
+    val finished: Boolean,
+    /** Seconds with a hard target, and how many of them the rider raised or lowered (see [FtpCheck.fingerprint]). */
+    val hardSec: Int,
+    val raisedSec: Int,
+    val loweredSec: Int,
+    /** Session RPE on the CR-10 scale (Foster et al. 2001, JSCR 15:109), 1–10; null = not answered. */
+    val rpe: Int?,
+) {
+    init {
+        require(rpe == null || rpe in 1..10) { "RPE must be 1–10" }
+    }
+}
+
+enum class OutcomeVerdict { TooHard, AsExpected, TooEasy }
+
+enum class AdaptReason { StruggledOnce, StruggledTwice, TooEasyTwice }
+
+/**
+ * Every upcoming session of [type] ([sessionIds], in date order) moved by [delta] levels.
+ * [before] and [after] are the next session's workout, for the note shown to the rider.
+ */
+data class LevelChange(
+    val type: SessionType,
+    val reason: AdaptReason,
+    val delta: Int,
+    val sessionIds: List<String>,
+    val before: Workout,
+    val after: Workout,
+)
+
+/** [plan] is unchanged (and [changes] empty) when nothing needs adjusting. */
+data class Adaptation(val plan: TrainingPlan, val changes: List<LevelChange>)
+
+/**
+ * Adapts the progression of interval sessions to how the rider copes with them. Per session type the
+ * last two rides count, and only rides started at green readiness or without a check-in: on amber
+ * days the session was reduced, and red days say nothing about the plan.
+ *
+ * | Outcome                     | Next session of the type    |
+ * |-----------------------------|-----------------------------|
+ * | Struggled once              | at most the level struggled with |
+ * | Struggled twice in a row    | at most one level below the last |
+ * | Too easy twice in a row     | at least two levels above the last (skips one) |
+ *
+ * All later sessions of the type move by the same number of levels, so the progression continues
+ * from there. Only sessions with a template level change; types, days and weeks never do. Running
+ * it again with the same outcomes changes nothing.
+ */
+object PlanAdaptation {
+    /**
+     * Session RPE of a well-matched session of each type (CR-10 anchors: 3 moderate, 5 hard, 7 very hard,
+     * 10 maximal). An assumption for this app, not taken from a study; it covers the whole session,
+     * warm-up and easy parts included.
+     */
+    val EXPECTED_RPE: Map<SessionType, IntRange> = mapOf(
+        SessionType.Tempo to 4..6,
+        SessionType.SweetSpot to 5..7,
+        SessionType.Threshold to 6..8,
+        SessionType.LongIntervals to 6..8,
+        SessionType.Vo2Max to 7..9,
+        SessionType.ShortIntervals to 7..9,
+    )
+
+    fun verdict(type: SessionType, outcome: SessionOutcome): OutcomeVerdict {
+        val expected = EXPECTED_RPE[type]
+        val rpe = outcome.rpe
+        val intensity = outcome.hardSec >= FtpCheck.MIN_HARD_SEC
+        val lowered = intensity && outcome.loweredSec >= outcome.hardSec * FtpCheck.LOWERED_SHARE
+        val raised = intensity && outcome.raisedSec >= outcome.hardSec * FtpCheck.RAISED_SHARE
+        return when {
+            !outcome.finished || lowered || (rpe != null && expected != null && rpe > expected.last) -> OutcomeVerdict.TooHard
+            raised || (rpe != null && expected != null && rpe < expected.first) -> OutcomeVerdict.TooEasy
+            else -> OutcomeVerdict.AsExpected
+        }
+    }
+
+    /**
+     * [outcomes] may hold several rides of one session (a retry after stopping early); the latest counts.
+     * [rides] decide which sessions are done ([PlanProgress]); done sessions and those before [today] stay.
+     */
+    fun adapt(plan: TrainingPlan, today: LocalDate, rides: List<LinkedRide>, outcomes: List<SessionOutcome>): Adaptation {
+        val latest = outcomes.withIndex()
+            .groupBy { it.value.sessionId }
+            .values.map { list -> list.maxWith(compareBy<IndexedValue<SessionOutcome>>({ it.value.date }, { it.index })).value }
+
+        var current = plan
+        val changes = mutableListOf<LevelChange>()
+        for (type in SessionType.entries) {
+            val levels = WorkoutTemplates.levels(type) ?: continue
+            val counted = latest.mapNotNull { o -> current.session(o.sessionId)?.let { o to it } }
+                .filter { (o, s) -> s.type == type && s.level != null && (o.readiness == null || o.readiness == ReadinessLevel.Green) }
+                .sortedBy { it.first.date }
+            val (last, lastSession) = counted.lastOrNull() ?: continue
+            val lastLevel = lastSession.level!!
+            val verdict = verdict(type, last)
+            val previous = counted.getOrNull(counted.size - 2)?.let { verdict(type, it.first) }
+
+            val upcoming = current.sessions
+                .filter { s ->
+                    val date = current.dateOf(s)
+                    s.type == type && s.level != null && date.isAfter(last.date) && !date.isBefore(today) &&
+                        PlanProgress.status(current, s, today, rides) != SessionStatus.Done
+                }
+                .sortedBy { current.dateOf(it) }
+            val next = upcoming.firstOrNull() ?: continue
+            val nextLevel = next.level!!
+
+            val (reason, target) = when {
+                verdict == OutcomeVerdict.TooHard && previous == OutcomeVerdict.TooHard ->
+                    AdaptReason.StruggledTwice to minOf(nextLevel, lastLevel - 1)
+                verdict == OutcomeVerdict.TooHard -> AdaptReason.StruggledOnce to minOf(nextLevel, lastLevel)
+                verdict == OutcomeVerdict.TooEasy && previous == OutcomeVerdict.TooEasy ->
+                    AdaptReason.TooEasyTwice to maxOf(nextLevel, lastLevel + 2)
+                else -> continue
+            }
+            val delta = target.coerceIn(0, levels - 1) - nextLevel
+            if (delta == 0) continue
+
+            val ids = upcoming.map { it.id }.toSet()
+            val before = current
+            current = current.copy(weeks = current.weeks.map { w ->
+                w.copy(sessions = w.sessions.map { s ->
+                    if (s.id !in ids) s else regenerate(before, s, (s.level!! + delta).coerceIn(0, levels - 1))
+                })
+            })
+            changes += LevelChange(type, reason, delta, upcoming.map { it.id }, next.workout, current.session(next.id)!!.workout)
+        }
+        return Adaptation(current, changes)
+    }
+
+    private fun regenerate(plan: TrainingPlan, session: PlannedSession, level: Int): PlannedSession = session.copy(
+        level = level,
+        workout = WorkoutTemplates.create(
+            session.type, level, session.workout.durationSec / 60, session.id, PlanGenerator.context(plan, session),
+        ),
+    )
+}

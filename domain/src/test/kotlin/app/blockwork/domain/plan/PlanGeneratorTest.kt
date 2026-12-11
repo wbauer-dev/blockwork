@@ -191,6 +191,25 @@ class PlanGeneratorTest {
         assertThat(short.durationSec).isEqualTo(1800)
     }
 
+    /** Interval sessions carry the level their workout was made from (capped at the table), others none. */
+    @Test fun intervalSessionsCarryTheirLevel() {
+        for (goal in PlanGoal.entries) {
+            val plan = PlanGenerator.generate(request(goal = goal, weeks = 12), "p")
+            for (s in plan.sessions) {
+                val levels = WorkoutTemplates.levels(s.type)
+                if (levels == null) {
+                    assertWithMessage("${s.id} ${s.type}").that(s.level).isNull()
+                } else {
+                    assertWithMessage("${s.id} ${s.type}").that(s.level).isIn(0 until levels)
+                    val again = WorkoutTemplates.create(s.type, s.level!!, s.workout.durationSec / 60, s.id, "")
+                    assertWithMessage("${s.id} ${s.type}").that(again.segments).isEqualTo(s.workout.segments)
+                }
+            }
+        }
+        val ftp = PlanGenerator.generate(request(weeks = 8), "p")
+        assertThat(ftp.sessions.filter { it.type == SessionType.Threshold }.map { it.level }).isEqualTo(listOf(0, 1, 2, 3, 4, 5))
+    }
+
     @Test fun deterministic() {
         assertThat(PlanGenerator.generate(request(), "same")).isEqualTo(PlanGenerator.generate(request(), "same"))
     }

@@ -36,8 +36,9 @@ object PlanGenerator {
             previous = sessions
             PlanWeek(index, kind, sessions.map { (day, type, minutes, level) ->
                 val id = "$planId-w${index + 1}-${day.name.lowercase().take(3)}"
-                val context = "Week ${index + 1} of ${request.weeks} (${kind.name.lowercase()})."
-                PlannedSession(id, index, day, type, WorkoutTemplates.create(type, level, minutes, id, context))
+                val context = context(index, request.weeks, kind)
+                val stored = WorkoutTemplates.levels(type)?.let { level.coerceAtMost(it - 1) }
+                PlannedSession(id, index, day, type, WorkoutTemplates.create(type, level, minutes, id, context), stored)
             })
         }
         return TrainingPlan(
@@ -48,6 +49,14 @@ object PlanGenerator {
             weeks = weeks,
         )
     }
+
+    /** First sentence of a generated session's description. */
+    fun context(weekIndex: Int, weekCount: Int, kind: WeekKind): String =
+        "Week ${weekIndex + 1} of $weekCount (${kind.name.lowercase()})."
+
+    /** [context] for [session] where it now sits in [plan] (after rescheduling, the week may differ). */
+    fun context(plan: TrainingPlan, session: PlannedSession): String =
+        context(session.week, plan.weeks.size, plan.weeks[session.week].kind)
 
     /** Block lengths 3–5 weeks, each ending with a recovery week. */
     fun weekKinds(weeks: Int): List<WeekKind> {

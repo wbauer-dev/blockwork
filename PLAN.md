@@ -1,6 +1,6 @@
 # Indoor Cycling App – Project Plan
 
-Status: draft v1 · 2026-11-16 · Phase 0–6 done (Play Store prep deferred) · open source on GitHub, releases via GitHub Actions
+Status: draft v1 · 2026-11-16 · Phase 0–6 done (Play Store prep deferred), Phase 7 (adaptive plan) in progress · open source on GitHub, releases via GitHub Actions
 
 ## 1. Goal & scope
 
@@ -145,6 +145,40 @@ Import works through the Android file picker and "Open with / Share to app". Imp
 - **Strava API: dropped** (API access requires a subscription). The implementation (OAuth, Keystore-encrypted tokens, upload with polling) is parked on branch `feature/strava-upload`
 - Network access is used only for intervals.icu
 
+### 3.7 Daily readiness & plan adaptation
+
+The plan stays the long-term frame. Each day is adjusted to how the rider feels, and later sessions follow how the rider copes with them. Everything is rule-based, runs on the phone, and is deterministic and unit-tested like the generator. No AI service: the inputs are health data (Art. 9 GDPR), and the decision is small enough for rules that can explain themselves.
+
+**Before the ride: readiness.** An optional check-in with four questions, each 1–5 (higher = better): sleep, legs, stress, motivation. It follows short self-report questionnaires (Hooper & Mackinnon, 1995; McLean et al., 2010), which reflect training stress better than most objective markers (Saw et al., 2016).
+- Check-in: any answer 1, or three or more answers 2 → red; any answer 2 → amber
+- Form "Very tired" (fatigue model, §3.6 overview) → amber; only with ≥ 42 days of ride history, before that the model overstates fatigue
+- Hard ride yesterday → amber
+- Readiness is the worst of these; two amber signals make red. Every answer ≤ 2 and every other signal is listed as a reason
+
+**Today's session:**
+
+| Readiness | Hard session | Easy session | FTP test |
+|---|---|---|---|
+| Green | as planned | as planned | as planned |
+| Amber | one interval (30/15: one set) less, same intensity and duration | as planned | moved |
+| Red | moved; recovery spin today | recovery spin instead | moved |
+
+- **Moved:** to the next free day of the same plan week with no hard session the day before or after. If there is none, the session is left out and shows as missed. Missed work is not made up by stacking sessions
+- Imported sessions have no template, so amber leaves them as planned
+- The app shows the advice with its reasons ("Poor sleep, hard ride yesterday → …") and applies plan changes with undo, like rescheduling
+
+**After the ride: progression.** One question: "How hard was the session?" (session RPE on the CR-10 scale, Foster et al., 2001). For each hard session type, the last two rides of that type count, but only rides started at green readiness or without a check-in (reduced or moved days say nothing about the plan):
+
+| Outcome | Next sessions of that type |
+|---|---|
+| Struggled once: stopped early, intensity lowered for ≥ 25 % of the hard time, or RPE above the type's expected range | repeat that level |
+| Struggled twice in a row | one level below the last |
+| Too easy twice in a row: completed, and intensity raised for ≥ 50 % of the hard time or RPE below the expected range | skip one level ahead |
+
+- Later sessions of the type move by the same number of levels, so the progression continues from there. Each change is shown with its reason and can be undone
+- Only sessions made from a template carry a level (generated plans; older stored plans get it by matching their workouts against the templates). Session types, weeks and recovery weeks never change automatically
+- Not planned for now: morning HRV measurement with the H9, wellness data from intervals.icu, a plan-free "workout of the day"
+
 ## 4. Phases & milestones
 
 ### Phase 0 – Setup (½ day)
@@ -194,6 +228,13 @@ Import works through the Android file picker and "Open with / Share to app". Imp
 - Done later: signed, R8-shrunk release APKs built by GitHub Actions (docs/RELEASING.md)
 - Not done: units (metric only)
 - Deferred – Play Store: privacy policy, Data Safety form (heart rate counts as **health data**), signing, crash reporting without personal data
+
+### Phase 7 – Adaptive plan (§3.7)
+- Domain: readiness from check-in, form and recent rides; today's advice (decision table, move or leave out); progression from ride outcomes; reduced template variants; template level stored on plan sessions
+- Data: check-in and session RPE stored per ride (Room migration)
+- UI: check-in on the today card, advice with reasons and undo, RPE question after the ride, a note when later sessions were adjusted
+
+**Done when:** a red check-in moves the day's hard session, and two struggled rides of a type lower that type's next session, both with undo.
 
 ## 5. Testing strategy
 
