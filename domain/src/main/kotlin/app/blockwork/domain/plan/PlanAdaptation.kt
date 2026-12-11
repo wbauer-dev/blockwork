@@ -19,13 +19,25 @@ data class SessionOutcome(
     val loweredSec: Int,
     /** Session RPE on the CR-10 scale (Foster et al. 2001, JSCR 15:109), 1–10; null = not answered. */
     val rpe: Int?,
+    /**
+     * Furthest step reached, as an index into the session workout's flattened steps ([app.blockwork.domain.training.RideSample.stepIndex]
+     * of the ride's samples); null = unknown, taken as having reached the intervals.
+     */
+    val lastStepIndex: Int? = null,
 ) {
     init {
         require(rpe == null || rpe in 1..10) { "RPE must be 1–10" }
     }
 }
 
-enum class OutcomeVerdict { TooHard, AsExpected, TooEasy }
+enum class OutcomeVerdict {
+    TooHard,
+    AsExpected,
+    TooEasy,
+
+    /** Stopped before the intervals, or stopped early yet rated easy: the stop had another reason. Not counted. */
+    Inconclusive,
+}
 
 enum class AdaptReason { StruggledOnce, StruggledTwice, TooEasyTwice }
 
@@ -47,8 +59,9 @@ data class Adaptation(val plan: TrainingPlan, val changes: List<LevelChange>)
 
 /**
  * Adapts the progression of interval sessions to how the rider copes with them. Per session type the
- * last two rides count, and only rides started at green readiness or without a check-in: on amber
- * days the session was reduced, and red days say nothing about the plan.
+ * last two rides count, and only rides started at green readiness or without a check-in (on amber
+ * days the session was reduced, and red days say nothing about the plan) whose verdict is not
+ * [OutcomeVerdict.Inconclusive].
  *
  * | Outcome                     | Next session of the type    |
  * |-----------------------------|-----------------------------|
@@ -75,17 +88,35 @@ object PlanAdaptation {
         SessionType.ShortIntervals to 7..9,
     )
 
-    fun verdict(type: SessionType, outcome: SessionOutcome): OutcomeVerdict {
-        val expected = EXPECTED_RPE[type]
+    /**
+     * - Stopped before the first interval of [session]'s workout: inconclusive, whatever the RPE.
+     * - Too hard: intensity lowered for [FtpCheck.LOWERED_SHARE] of the hard time, RPE above the expected
+     *   range, or stopped early – unless the RPE is below the range, which makes it inconclusive.
+     * - Too easy (finished): intensity raised for [FtpCheck.RAISED_SHARE] of the hard time or RPE below the range.
+     */
+    fun verdict(session: PlannedSession, outcome: SessionOutcome): OutcomeVerdict {
+        val expected = EXPECTED_RPE[session.type]
         val rpe = outcome.rpe
+        val belowRange = rpe != null && expected != null && rpe < expected.first
+        val aboveRange = rpe != null && expected != null && rpe > expected.last
         val intensity = outcome.hardSec >= FtpCheck.MIN_HARD_SEC
         val lowered = intensity && outcome.loweredSec >= outcome.hardSec * FtpCheck.LOWERED_SHARE
         val raised = intensity && outcome.raisedSec >= outcome.hardSec * FtpCheck.RAISED_SHARE
+        val reachedIntervals = outcome.lastStepIndex == null || outcome.lastStepIndex >= firstIntervalStep(session.workout)
         return when {
-            !outcome.finished || lowered || (rpe != null && expected != null && rpe > expected.last) -> OutcomeVerdict.TooHard
-            raised || (rpe != null && expected != null && rpe < expected.first) -> OutcomeVerdict.TooEasy
+            !outcome.finished && !reachedIntervals -> OutcomeVerdict.Inconclusive
+            lowered || aboveRange -> OutcomeVerdict.TooHard
+            !outcome.finished -> if (belowRange) OutcomeVerdict.Inconclusive else OutcomeVerdict.TooHard
+            raised || belowRange -> OutcomeVerdict.TooEasy
             else -> OutcomeVerdict.AsExpected
         }
+    }
+
+    /** Index of the first flattened step at the workout's highest steady target: the first interval. */
+    fun firstIntervalStep(workout: Workout): Int {
+        val steps = workout.flatten()
+        val top = steps.filter { !it.isRamp && !it.freeRide }.maxOfOrNull { it.fromFtp } ?: return 0
+        return steps.indexOfFirst { !it.isRamp && !it.freeRide && it.fromFtp == top }.coerceAtLeast(0)
     }
 
     /**
@@ -103,11 +134,12 @@ object PlanAdaptation {
             val levels = WorkoutTemplates.levels(type) ?: continue
             val counted = latest.mapNotNull { o -> current.session(o.sessionId)?.let { o to it } }
                 .filter { (o, s) -> s.type == type && s.level != null && (o.readiness == null || o.readiness == ReadinessLevel.Green) }
+                .map { (o, s) -> Triple(o, s, verdict(s, o)) }
+                .filter { it.third != OutcomeVerdict.Inconclusive }
                 .sortedBy { it.first.date }
-            val (last, lastSession) = counted.lastOrNull() ?: continue
+            val (last, lastSession, verdict) = counted.lastOrNull() ?: continue
             val lastLevel = lastSession.level!!
-            val verdict = verdict(type, last)
-            val previous = counted.getOrNull(counted.size - 2)?.let { verdict(type, it.first) }
+            val previous = counted.getOrNull(counted.size - 2)?.third
 
             val upcoming = current.sessions
                 .filter { s ->

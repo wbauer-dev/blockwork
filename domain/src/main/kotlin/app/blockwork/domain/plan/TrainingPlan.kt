@@ -45,7 +45,12 @@ data class PlannedSession(
      * session to how earlier ones went.
      */
     val level: Int? = null,
-)
+    /** The level the plan was made with; differs from [level] once [PlanAdaptation] eased or raised the session. */
+    val baseLevel: Int? = level,
+) {
+    /** Levels added by [PlanAdaptation]: negative = eased, positive = raised, 0 = as planned. */
+    val adjustment: Int get() = if (level != null && baseLevel != null) level - baseLevel else 0
+}
 
 data class PlanWeek(val index: Int, val kind: WeekKind, val sessions: List<PlannedSession>)
 

@@ -40,16 +40,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.blockwork.data.SettingsRepository
 import app.blockwork.data.UserSettings
+import app.blockwork.data.checkins.CheckInRepository
 import app.blockwork.data.plans.PlanRepository
 import app.blockwork.data.rides.RideRepository
 import app.blockwork.data.workouts.WorkoutRepository
 import app.blockwork.devices.DeviceManager
+import app.blockwork.domain.Workout
 import app.blockwork.domain.devices.ConnectionState
+import app.blockwork.domain.plan.PlanEdit
 import app.blockwork.domain.plan.PlanEditor
 import app.blockwork.domain.plan.PlanProgress
 import app.blockwork.domain.plan.PlannedSession
 import app.blockwork.domain.plan.SessionStatus
+import app.blockwork.domain.plan.TodayAdvice
+import app.blockwork.domain.plan.TodayAdvisor
+import app.blockwork.domain.training.CheckIn
 import app.blockwork.domain.training.WorkoutMetrics
+import app.blockwork.plan.DailyReadiness
 import app.blockwork.training.TrainingController
 import app.blockwork.ui.common.WorkoutProfile
 import app.blockwork.ui.common.formatMinutes
@@ -58,10 +65,15 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import javax.inject.Inject
+
+/** Today's check-in once loaded; [answers] null = not checked in yet. */
+data class TodayCheckIn(val answers: CheckIn?)
 
 @HiltViewModel
 class PlanSessionViewModel @Inject constructor(
@@ -72,14 +84,41 @@ class PlanSessionViewModel @Inject constructor(
     private val workouts: WorkoutRepository,
     private val devices: DeviceManager,
     private val training: TrainingController,
+    private val checkIns: CheckInRepository,
+    readiness: DailyReadiness,
 ) : ViewModel() {
     val sessionId: String = checkNotNull(savedState["id"])
+    val today: LocalDate = LocalDate.now()
     val plan = plans.activePlan.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val rides = rides.planRides.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** Null while loading, so the check-in form does not flash up before a stored check-in arrives. */
+    val checkIn = checkIns.observe(today).map { TodayCheckIn(it) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    private val readiness = readiness.on(today).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Advice for this session if it is today's and the rider checked in. */
+    val advice = combine(plan, this.rides, this.readiness) { p, r, rd ->
+        if (p == null || rd == null) null else TodayAdvisor.advise(p, today, r, rd)?.takeIf { it.session.id == sessionId }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Set after the rider accepted a [TodayAdvice.Moved]; keeps offering today's easy spin. */
+    private val _moved = MutableStateFlow<TodayAdvice.Moved?>(null)
+    val moved = _moved.asStateFlow()
     val userSettings = settings.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserSettings())
     private val _saved = MutableStateFlow(false)
     val saved = _saved.asStateFlow()
     val edits = PlanEdits(plans, viewModelScope)
+
+    fun saveCheckIn(answers: CheckIn) {
+        viewModelScope.launch { checkIns.save(today, answers) }
+    }
+
+    fun applyMove(advice: TodayAdvice.Moved) {
+        val p = plan.value ?: return
+        // Recomputed on the current plan so a change made meanwhile is not overwritten.
+        val edit = PlanEditor.move(p, sessionId, advice.to, today, rides.value)
+        edits.apply(p, edit, moveLabel(today, advice.to))
+        if (edit is PlanEdit.Ok) _moved.value = advice
+    }
 
     fun moveTo(day: LocalDate) {
         val p = plan.value ?: return
@@ -100,10 +139,11 @@ class PlanSessionViewModel @Inject constructor(
     val trainerConnected: Boolean
         get() = devices.trainerStatus.value.connection == ConnectionState.Connected
 
-    fun start(onStarted: () -> Unit) {
+    /** Starts [workout]; [linked] rides count for this session. Today's readiness is stored with the ride. */
+    fun start(workout: Workout, linked: Boolean, onStarted: () -> Unit) {
         val session = plan.value?.session(sessionId) ?: return
         viewModelScope.launch {
-            training.start(session.workout, plannedSessionId = session.id)
+            training.start(workout, plannedSessionId = session.id.takeIf { linked }, readiness = readiness.value?.level)
             onStarted()
         }
     }
@@ -124,9 +164,23 @@ fun PlanSessionScreen(onBack: () -> Unit, onStarted: () -> Unit, viewModel: Plan
     val rides by viewModel.rides.collectAsStateWithLifecycle()
     val settings by viewModel.userSettings.collectAsStateWithLifecycle()
     val saved by viewModel.saved.collectAsStateWithLifecycle()
-    val startWorkout = rememberWorkoutStarter({ viewModel.trainerConnected }) { viewModel.start(onStarted) }
+    val checkInState by viewModel.checkIn.collectAsStateWithLifecycle()
+    val checkIn = checkInState?.answers
+    val advice by viewModel.advice.collectAsStateWithLifecycle()
+    val moved by viewModel.moved.collectAsStateWithLifecycle()
     val session = plan?.session(viewModel.sessionId)
-    val today = remember { LocalDate.now() }
+    // The workout the next start uses: the planned one, or what today's advice suggests.
+    var choice by remember { mutableStateOf<Pair<Workout, Boolean>?>(null) }
+    val startWorkout = rememberWorkoutStarter({ viewModel.trainerConnected }) {
+        val (workout, linked) = choice ?: return@rememberWorkoutStarter
+        viewModel.start(workout, linked, onStarted)
+    }
+    fun startWith(workout: Workout, linked: Boolean) {
+        choice = workout to linked
+        startWorkout()
+    }
+    var editingCheckIn by remember { mutableStateOf(false) }
+    val today = viewModel.today
     val notice by viewModel.edits.notice.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var rescheduling by remember { mutableStateOf(false) }
@@ -167,15 +221,35 @@ fun PlanSessionScreen(onBack: () -> Unit, onStarted: () -> Unit, viewModel: Plan
                 )
             }
             Text(w.description, style = MaterialTheme.typography.bodyMedium)
+            AdjustmentNote(session)
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Stat("Duration", formatMinutes(w.durationSec))
                 Stat("IF", estimate.intensityFactor?.let { "%.2f".format(it) } ?: "–")
                 Stat("TSS", estimate.tss?.toString() ?: "–")
             }
             WorkoutProfile(w.flatten(), Modifier.fillMaxWidth().height(120.dp))
-            Button(onClick = startWorkout, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                Icon(Icons.Default.PlayArrow, null)
-                Text(if (status == SessionStatus.Done) " Ride again" else " Start")
+            val movedAway = moved?.takeIf { p.dateOf(session) != today }
+            val todaysAdvice = advice?.takeIf { status == SessionStatus.Today && checkIn != null && !editingCheckIn }
+            when {
+                movedAway != null -> MovedTodayCard(movedAway.to, movedAway.workout) { startWith(it, false) }
+                status == SessionStatus.Today && checkInState != null && (checkIn == null || editingCheckIn) -> CheckInCard(
+                    initial = checkIn,
+                    onSubmit = { viewModel.saveCheckIn(it); editingCheckIn = false },
+                    onCancel = if (checkIn != null) ({ editingCheckIn = false }) else null,
+                )
+                todaysAdvice != null -> AdviceCard(
+                    todaysAdvice,
+                    onStart = ::startWith,
+                    onMove = viewModel::applyMove,
+                    onChangeCheckIn = { editingCheckIn = true },
+                )
+            }
+            // The advice card has its own start buttons; the check-in is optional, so Start stays next to it.
+            if (todaysAdvice == null) {
+                Button(onClick = { startWith(w, true) }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                    Icon(Icons.Default.PlayArrow, null)
+                    Text(if (status == SessionStatus.Done) " Ride again" else " Start")
+                }
             }
             OutlinedButton(onClick = viewModel::saveToLibrary, enabled = !saved, modifier = Modifier.fillMaxWidth()) {
                 Text(if (saved) "Saved to My workouts" else "Save to My workouts")

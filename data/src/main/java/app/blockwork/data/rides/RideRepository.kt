@@ -1,8 +1,16 @@
 package app.blockwork.data.rides
 
 import app.blockwork.domain.plan.LinkedRide
+import app.blockwork.domain.plan.PlanProgress
+import app.blockwork.domain.plan.SessionOutcome
+import app.blockwork.domain.plan.SessionStatus
+import app.blockwork.domain.plan.TrainingPlan
 import app.blockwork.domain.training.FtpCheck
+import app.blockwork.domain.training.IntensityDistribution
+import app.blockwork.domain.training.ReadinessCheck
+import app.blockwork.domain.training.ReadinessLevel
 import app.blockwork.domain.training.RideFingerprint
+import app.blockwork.domain.training.RideLoad
 import app.blockwork.domain.training.RideProfile
 import app.blockwork.domain.training.RideSample
 import app.blockwork.domain.training.RideStats
@@ -81,9 +89,76 @@ class RideRepository @Inject constructor(private val dao: RideDao) {
         }
     }
 
-    suspend fun delete(id: Long) = dao.deleteRide(id)
+    /** Session RPE 1–10 after the ride; null clears it. */
+    suspend fun setRpe(id: Long, rpe: Int?) = dao.setRpe(id, rpe?.takeIf { it in 1..10 })
 
-    suspend fun deleteAll() = dao.deleteAll()
+    /** Days from [since] on with a hard ride ([ReadinessCheck.isHardRide]); reads those rides' samples. */
+    suspend fun hardRideDays(since: LocalDate, zone: ZoneId = ZoneId.systemDefault()): Set<LocalDate> =
+        dao.finishedRidesSince(since.atStartOfDay(zone).toInstant().toEpochMilli())
+            .filter { ride ->
+                ride.isFtpTest || ReadinessCheck.isHardRide(IntensityDistribution.powerZones(samples(ride.id), ride.ftp), isFtpTest = false)
+            }
+            .map { it.date(zone) }
+            .toSet()
+
+    /** What [sessionOutcomes] needs from a ride's samples: intensity changes and the furthest step reached. */
+    private data class RideFacts(val fingerprint: RideFingerprint, val lastStepIndex: Int?)
+
+    /** Finished rides never change; their facts for [sessionOutcomes] are computed once per app run. */
+    private val factsCache = ConcurrentHashMap<Long, RideFacts>()
+
+    /**
+     * Outcomes of the finished rides linked to [plan]'s sessions that have a template level, for
+     * [app.blockwork.domain.plan.PlanAdaptation]. Reads the samples of rides not seen before; call off
+     * the main thread.
+     */
+    suspend fun sessionOutcomes(plan: TrainingPlan, zone: ZoneId = ZoneId.systemDefault()): List<SessionOutcome> {
+        val sessions = plan.sessions.filter { it.level != null }.associateBy { it.id }
+        return dao.planRides().mapNotNull { ride ->
+            val session = sessions[ride.plannedSessionId] ?: return@mapNotNull null
+            val date = ride.date(zone)
+            val facts = factsCache.getOrPut(ride.id) {
+                val samples = samples(ride.id)
+                RideFacts(
+                    FtpCheck.fingerprint(samples, date, ride.ftp, ride.isFtpTest, ride.completed),
+                    samples.maxOfOrNull { it.stepIndex },
+                )
+            }
+            val fingerprint = facts.fingerprint
+            val link = LinkedRide(session.id, ride.id, ride.durationSec ?: 0, ride.completed)
+            SessionOutcome(
+                sessionId = session.id,
+                date = date,
+                readiness = ride.readiness?.let { r -> ReadinessLevel.entries.firstOrNull { it.name == r } },
+                finished = PlanProgress.status(plan, session, date, listOf(link)) == SessionStatus.Done,
+                hardSec = fingerprint.hardSec,
+                raisedSec = fingerprint.raisedSec,
+                loweredSec = fingerprint.loweredSec,
+                rpe = ride.rpe?.takeIf { it in 1..10 },
+                // No samples at all: nothing was ridden, certainly not the intervals.
+                lastStepIndex = facts.lastStepIndex ?: -1,
+            )
+        }
+    }
+
+    suspend fun delete(id: Long) {
+        dao.deleteRide(id)
+        factsCache.remove(id)
+    }
+
+    /** Deletes all rides and the readiness check-ins. */
+    suspend fun deleteAll() {
+        dao.deleteAll()
+        factsCache.clear()
+    }
+}
+
+fun RideEntity.date(zone: ZoneId = ZoneId.systemDefault()): LocalDate = Instant.ofEpochMilli(startedAt).atZone(zone).toLocalDate()
+
+/** Finished rides with a duration count for training load; interrupted ones are left out until recovered. */
+fun RideEntity.toLoad(zone: ZoneId = ZoneId.systemDefault()): RideLoad? {
+    val duration = durationSec?.takeIf { finished && it > 0 } ?: return null
+    return RideLoad(date(zone), duration, tss, energyKj)
 }
 
 internal fun RideSampleEntity.toDomain() = RideSample(

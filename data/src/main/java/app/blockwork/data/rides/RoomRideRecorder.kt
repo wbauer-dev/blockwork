@@ -19,6 +19,7 @@ class RoomRideRecorder @Inject constructor(private val dao: RideDao) : RideRecor
             ftp = start.ftp,
             plannedSessionId = start.plannedSessionId,
             isFtpTest = start.isFtpTest,
+            readiness = start.readiness?.name,
         ),
     )
 

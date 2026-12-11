@@ -103,6 +103,7 @@ class TrainingSession(
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val wallClock: () -> Long = System::currentTimeMillis,
     private val plannedSessionId: String? = null,
+    private val readiness: ReadinessLevel? = null,
     private val autoStart: Boolean = false,
     private val autoPause: Boolean = false,
 ) {
@@ -233,7 +234,7 @@ class TrainingSession(
     /** Starts the ride and the engine; the ride's start time is when the rider actually begins. */
     private suspend fun begin() {
         if (engine.phase != SessionPhase.Ready) return
-        rideId = recorder.startRide(RideStart(wallClock(), workout.id, workout.name, ftp, plannedSessionId, workout.isFtpTest))
+        rideId = recorder.startRide(RideStart(wallClock(), workout.id, workout.name, ftp, plannedSessionId, workout.isFtpTest, readiness))
         handle(engine.start())
     }
 

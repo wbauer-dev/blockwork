@@ -5,6 +5,7 @@ import app.blockwork.data.SettingsRepository
 import app.blockwork.devices.DeviceManager
 import app.blockwork.di.ApplicationScope
 import app.blockwork.domain.Workout
+import app.blockwork.domain.training.ReadinessLevel
 import app.blockwork.domain.training.RideRecorder
 import app.blockwork.domain.training.SessionPhase
 import app.blockwork.domain.training.SessionState
@@ -49,7 +50,8 @@ class TrainingController @Inject constructor(
     val isActive: Boolean
         get() = state.value?.phase.let { it != null && it != SessionPhase.Finished }
 
-    suspend fun start(workout: Workout, plannedSessionId: String? = null) {
+    /** [readiness]: from today's check-in, stored with the ride for the plan's progression rules. */
+    suspend fun start(workout: Workout, plannedSessionId: String? = null, readiness: ReadinessLevel? = null) {
         if (isActive) return
         val userSettings = settings.settings.first()
         val s = TrainingSession(
@@ -60,6 +62,7 @@ class TrainingController @Inject constructor(
             recorder = recorder,
             scope = scope,
             plannedSessionId = plannedSessionId,
+            readiness = readiness,
             autoStart = userSettings.autoStart,
             autoPause = userSettings.autoPause,
         )

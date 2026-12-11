@@ -43,6 +43,10 @@ data class RideEntity(
     val intervalsActivityId: String? = null,
     /** Last upload problem or note, shown on the ride screen. */
     val intervalsMessage: String? = null,
+    /** [app.blockwork.domain.training.ReadinessLevel] name from the check-in before the ride (DB v8); null without. */
+    val readiness: String? = null,
+    /** Session RPE 1–10 (CR-10), asked after the ride (DB v8); null = not answered. */
+    val rpe: Int? = null,
 )
 
 @Entity(

@@ -56,7 +56,7 @@ object ReadinessCheck {
 
     fun assess(
         checkIn: CheckIn?,
-        /** Fitness and fatigue as of this morning (rides up to yesterday). */
+        /** [TrainingLoad.fitness] for today, as in the training overview. */
         fitness: Fitness?,
         firstRide: LocalDate?,
         lastHardRide: LocalDate?,

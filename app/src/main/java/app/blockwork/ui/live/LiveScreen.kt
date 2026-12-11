@@ -48,6 +48,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.graphics.Color
 import app.blockwork.data.rides.RideRepository
 import app.blockwork.devices.DeviceManager
+import app.blockwork.plan.DailyReadiness
 import app.blockwork.ui.plan.PlanTodayCard
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -66,8 +67,10 @@ class LiveViewModel @Inject constructor(
     val training: TrainingController,
     plans: PlanRepository,
     rides: RideRepository,
+    readiness: DailyReadiness,
     private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
+    val readiness = readiness.on(java.time.LocalDate.now()).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val plan = plans.activePlan.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val planRides = rides.planRides.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val settings = settingsRepository.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -94,6 +97,7 @@ fun LiveScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val hasRides by viewModel.hasRides.collectAsStateWithLifecycle()
     val planRides by viewModel.planRides.collectAsStateWithLifecycle()
+    val readiness by viewModel.readiness.collectAsStateWithLifecycle()
     val session by viewModel.training.state.collectAsStateWithLifecycle()
     val dm = viewModel.devices
     val hrStatus by dm.heartRateStatus.collectAsStateWithLifecycle()
@@ -146,7 +150,7 @@ fun LiveScreen(
                     )
                 }
             } else {
-                PlanTodayCard(plan, planRides, onOpenPlan, onOpenPlanSession)
+                PlanTodayCard(plan, planRides, readiness, onOpenPlan, onOpenPlanSession)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(onClick = onOpenWorkouts, modifier = Modifier.weight(1f).height(56.dp)) {
                         Icon(Icons.Default.FitnessCenter, contentDescription = null)

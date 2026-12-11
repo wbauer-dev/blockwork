@@ -65,6 +65,18 @@ class PlanJsonProgressTest {
         assertThat(imported.sessions.map { it.level }).isEqualTo(plan.sessions.map { it.level })
     }
 
+    /** An adapted plan keeps both levels, in storage and in exports; unadapted sessions store only one. */
+    @Test fun adjustmentsSurviveStorageAndExport() {
+        val outcomes = listOf(SessionOutcome("orig-w1-thu", plan.dateOf(plan.session("orig-w1-thu")!!), null, false, 1200, 0, 0, 7))
+        val adapted = PlanAdaptation.adapt(plan, LocalDate.of(2026, 11, 20), emptyList(), outcomes).plan
+        assertThat(adapted.sessions.count { it.adjustment == -1 }).isGreaterThan(0)
+        val text = PlanJson.encode(adapted, includeIds = true)
+        assertThat(Regex("\"baseLevel\"").findAll(text).count()).isEqualTo(adapted.sessions.count { it.adjustment != 0 })
+        assertThat(PlanJson.decode(text, "orig", plan.startDate, keepIds = true)).isEqualTo(adapted)
+        val imported = PlanJson.decode(PlanJson.encode(adapted), "new", plan.startDate)
+        assertThat(imported.sessions.map { it.adjustment }).isEqualTo(adapted.sessions.map { it.adjustment })
+    }
+
     /** Plans stored before sessions carried a level get it back from their template workouts. */
     @Test fun missingLevelsAreRecognisedFromTheWorkouts() {
         val legacy = PlanJson.encode(plan, includeIds = true).replace(Regex(""","level":\d+"""), "")

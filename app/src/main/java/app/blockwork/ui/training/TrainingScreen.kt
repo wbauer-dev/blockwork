@@ -83,6 +83,9 @@ import java.time.LocalDate
 import app.blockwork.data.TrainingPage
 import app.blockwork.data.UserSettings
 import app.blockwork.training.TrainingController
+import app.blockwork.plan.PlanAdapter
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -105,6 +108,7 @@ class TrainingViewModel @Inject constructor(
     val controller: TrainingController,
     private val settings: SettingsRepository,
     private val rides: RideRepository,
+    private val planAdapter: PlanAdapter,
 ) : ViewModel() {
     val userSettings: StateFlow<UserSettings?> = settings.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -129,6 +133,66 @@ class TrainingViewModel @Inject constructor(
                 )
             }
             _ftpCheck.value = FtpCheckUi(rideId, result, s.ftpWatts)
+        }
+    }
+
+    private val _postRide = MutableStateFlow<PostRideUi?>(null)
+    val postRide: StateFlow<PostRideUi?> = _postRide.asStateFlow()
+    private val adaptLock = Mutex()
+
+    /** Loads what the summary asks after a ride (the ride must already be saved). Ramp tests are maximal by design: no RPE. */
+    fun loadPostRide(rideId: Long) {
+        if (_postRide.value?.rideId == rideId) return
+        viewModelScope.launch {
+            val ride = rides.ride(rideId)?.takeIf { !it.isFtpTest } ?: return@launch
+            _postRide.value = PostRideUi(rideId, planRide = ride.plannedSessionId != null, rpe = ride.rpe)
+        }
+    }
+
+    /**
+     * Saves the RPE and adapts the plan. A changed answer first restores the plan from before this
+     * ride's adaptation, so the result is as if the new answer had been the first.
+     */
+    fun setRpe(rpe: Int) {
+        viewModelScope.launch {
+            adaptLock.withLock {
+                val ui = _postRide.value ?: return@withLock
+                rides.setRpe(ui.rideId, rpe)
+                if (!ui.planRide) {
+                    _postRide.value = ui.copy(rpe = rpe)
+                    return@withLock
+                }
+                ui.applied?.takeIf { !ui.undone }?.let { planAdapter.undo(it) }
+                _postRide.value = ui.copy(rpe = rpe, adapted = true, applied = planAdapter.adapt(), undone = false)
+            }
+        }
+    }
+
+    fun undoAdaptation() {
+        viewModelScope.launch {
+            adaptLock.withLock {
+                val ui = _postRide.value ?: return@withLock
+                val applied = ui.applied ?: return@withLock
+                if (!ui.undone) planAdapter.undo(applied)
+                _postRide.value = ui.copy(undone = true)
+            }
+        }
+    }
+
+    /**
+     * Done: a plan ride without RPE answer still adapts the plan. If that changes something, the
+     * summary stays to show it (with undo) and the next Done closes.
+     */
+    fun finish(close: () -> Unit) {
+        val current = _postRide.value
+        if (current == null || !current.planRide || current.adapted) return close()
+        viewModelScope.launch {
+            val applied = adaptLock.withLock {
+                val ui = _postRide.value ?: return@withLock null
+                if (ui.adapted) return@withLock null
+                planAdapter.adapt().also { _postRide.value = ui.copy(adapted = true, applied = it) }
+            }
+            if (applied == null) close()
         }
     }
 
@@ -184,7 +248,17 @@ fun TrainingScreen(onBack: () -> Unit, onDone: () -> Unit, viewModel: TrainingVi
                 if (!s.isFtpTest && rideId != null && s.summary != null) {
                     LaunchedEffect(rideId) { viewModel.runFtpCheck(rideId) }
                 }
-                Summary(s, applied, viewModel::applyFtp, ftpCheck, onDone = { c.dismiss(); onDone() })
+                if (rideId != null && s.summary != null) {
+                    LaunchedEffect(rideId) { viewModel.loadPostRide(rideId) }
+                }
+                val postRide by viewModel.postRide.collectAsStateWithLifecycle()
+                Summary(
+                    s, applied, viewModel::applyFtp, ftpCheck,
+                    postRide = postRide?.takeIf { it.rideId == rideId },
+                    onRpe = viewModel::setRpe,
+                    onUndoAdaptation = viewModel::undoAdaptation,
+                    onDone = { viewModel.finish { c.dismiss(); onDone() } },
+                )
             }
             else -> Running(
                 s,
@@ -638,6 +712,9 @@ private fun Summary(
     appliedFtp: Int?,
     onApplyFtp: (Int) -> Unit,
     ftpCheck: FtpCheckUi?,
+    postRide: PostRideUi?,
+    onRpe: (Int) -> Unit,
+    onUndoAdaptation: () -> Unit,
     onDone: () -> Unit,
 ) {
     Text(
@@ -679,6 +756,7 @@ private fun Summary(
                 }
             }
         }
+        if (postRide != null) PostRideCard(postRide, onRpe, onUndoAdaptation)
         if (ftpCheck != null && ftpCheck.rideId == s.rideId) FtpCheckCard(ftpCheck)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

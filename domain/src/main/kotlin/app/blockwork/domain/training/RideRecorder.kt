@@ -8,6 +8,8 @@ data class RideStart(
     /** Set when the workout was started from a training plan. */
     val plannedSessionId: String? = null,
     val isFtpTest: Boolean = false,
+    /** Readiness from the rider's check-in before the ride; null without check-in. */
+    val readiness: ReadinessLevel? = null,
 )
 
 /** One beat-to-beat interval from the heart-rate strap. */

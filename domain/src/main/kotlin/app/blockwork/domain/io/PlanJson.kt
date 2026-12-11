@@ -49,7 +49,7 @@ object PlanJson {
             goal = plan.goal.name,
             weeks = plan.weeks.map { w ->
                 WeekDto(w.kind.name, w.sessions.map {
-                    SessionDto(it.day.name, it.type.name, WorkoutJson.toFile(it.workout), it.id.takeIf { includeIds }, it.level)
+                    SessionDto(it.day.name, it.type.name, WorkoutJson.toFile(it.workout), it.id.takeIf { includeIds }, it.level, it.baseLevel.takeIf { b -> b != it.level })
                 })
             },
         ),
@@ -80,7 +80,8 @@ object PlanJson {
                 // Files written before sessions carried their level: recognise template workouts.
                 val levels = WorkoutTemplates.levels(type)
                 val level = if (levels == null) null else s.level?.takeIf { it in 0 until levels } ?: WorkoutTemplates.levelOf(type, workout)
-                PlannedSession(id, index, day, type, workout, level)
+                val baseLevel = if (level == null) null else s.baseLevel?.takeIf { it in 0 until levels!! } ?: level
+                PlannedSession(id, index, day, type, workout, level, baseLevel)
             }
             if (sessions.map { it.day }.distinct().size != sessions.size) {
                 throw WorkoutImportException("Week ${index + 1} has two sessions on the same day")
@@ -125,5 +126,7 @@ object PlanJson {
         @EncodeDefault(EncodeDefault.Mode.NEVER) val id: String? = null,
         /** Template progression level of interval sessions ([PlannedSession.level]). */
         @EncodeDefault(EncodeDefault.Mode.NEVER) val level: Int? = null,
+        /** Only when adapted: the level the plan was made with ([PlannedSession.baseLevel]). */
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val baseLevel: Int? = null,
     )
 }

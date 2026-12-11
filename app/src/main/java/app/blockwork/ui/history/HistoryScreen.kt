@@ -47,7 +47,7 @@ import app.blockwork.domain.training.HeartRateAtPower
 import app.blockwork.domain.training.HrAtPowerResult
 import app.blockwork.domain.training.IntensityDistribution
 import app.blockwork.domain.training.IntensityDistributionResult
-import app.blockwork.domain.training.RideLoad
+import app.blockwork.data.rides.toLoad
 import app.blockwork.domain.training.TrainingLoad
 import app.blockwork.domain.training.TrainingOverview
 import kotlinx.coroutines.Dispatchers
@@ -61,9 +61,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.text.DateFormat
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import java.util.Date
 import javax.inject.Inject
 
@@ -126,13 +124,6 @@ data class HistoryInsights(
     val today: LocalDate,
 )
 
-/** Finished rides with a duration count; interrupted ones are left out until recovered. */
-private fun RideEntity.toLoad(): RideLoad? {
-    val duration = durationSec?.takeIf { finished && it > 0 } ?: return null
-    val date = Instant.ofEpochMilli(startedAt).atZone(ZoneId.systemDefault()).toLocalDate()
-    return RideLoad(date, duration, tss, energyKj)
-}
-
 fun formatRideDate(millis: Long): String =
     DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
 
@@ -186,7 +177,7 @@ fun HistoryScreen(onBack: () -> Unit, onOpen: (Long) -> Unit, viewModel: History
                         "Finish or end the current workout first – its ride is still being recorded."
                     } else {
                         "All rides and their recorded data (power, cadence, heart rate, beat-to-beat intervals) " +
-                            "are removed from this phone. " +
+                            "and your readiness check-ins are removed from this phone. " +
                             "Training plan sessions will show as not done. FIT files you already exported elsewhere " +
                             "are not affected. This cannot be undone."
                     },

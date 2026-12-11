@@ -2,6 +2,7 @@ package app.blockwork.data
 
 import android.content.Context
 import androidx.room.Room
+import app.blockwork.data.checkins.CheckInDao
 import app.blockwork.data.rides.AppDatabase
 import app.blockwork.data.rides.RideDao
 import app.blockwork.data.rides.RoomRideRecorder
@@ -37,5 +38,8 @@ abstract class DataModule {
 
         @Provides
         fun planDao(db: AppDatabase): PlanDao = db.planDao()
+
+        @Provides
+        fun checkInDao(db: AppDatabase): CheckInDao = db.checkInDao()
     }
 }

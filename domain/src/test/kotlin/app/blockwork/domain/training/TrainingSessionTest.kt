@@ -41,14 +41,27 @@ class TrainingSessionTest {
         segments = listOf(Segment.Steady(20, 0.5), Segment.Steady(20, 1.0)),
     )
 
-    private inner class Rig(scope: TestScope) {
+    private inner class Rig(scope: TestScope, plannedSessionId: String? = null, readiness: ReadinessLevel? = null) {
         val trainer = SimulatedSmartTrainer(scope.backgroundScope, Random(3))
         val hr = SimulatedHeartRateMonitor(scope.backgroundScope, Random(3)) { trainer.bikeData.value?.powerWatts }
         val recorder = FakeRecorder()
         val session = TrainingSession(
             workout, ftp = 200, trainer, hr, recorder, scope.backgroundScope,
             timeSource = scope.testScheduler.timeSource, wallClock = { scope.testScheduler.currentTime },
+            plannedSessionId = plannedSessionId, readiness = readiness,
         )
+    }
+
+    @Test fun rideStartCarriesPlanSessionAndReadiness() = runTest {
+        val rig = Rig(this, plannedSessionId = "p-w1-thu", readiness = ReadinessLevel.Amber)
+        rig.trainer.connect("SIM")
+        rig.hr.connect("SIM")
+        rig.session.start()
+        runCurrent()
+        assertThat(rig.recorder.started!!.plannedSessionId).isEqualTo("p-w1-thu")
+        assertThat(rig.recorder.started!!.readiness).isEqualTo(ReadinessLevel.Amber)
+        rig.session.stop()
+        runCurrent()
     }
 
     @Test fun completesWorkoutControllingTrainerAndRecording() = runTest {

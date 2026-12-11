@@ -299,6 +299,7 @@ private fun PlanContent(
                                 "${s.type.title} · ${formatMinutes(s.workout.durationSec)}",
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            AdjustmentNote(s, MaterialTheme.typography.labelMedium)
                         }
                         StatusIcon(status)
                     }

@@ -171,10 +171,11 @@ The plan stays the long-term frame. Each day is adjusted to how the rider feels,
 
 | Outcome | Next sessions of that type |
 |---|---|
-| Struggled once: stopped early, intensity lowered for ≥ 25 % of the hard time, or RPE above the type's expected range | repeat that level |
+| Struggled once: stopped during the intervals, intensity lowered for ≥ 25 % of the hard time, or RPE above the type's expected range | repeat that level |
 | Struggled twice in a row | one level below the last |
 | Too easy twice in a row: completed, and intensity raised for ≥ 50 % of the hard time or RPE below the expected range | skip one level ahead |
 
+- A ride stopped before the first interval, or stopped early but rated below the expected range, does not count: the stop had another reason (time, interruption, a test). It is skipped like an amber day
 - Later sessions of the type move by the same number of levels, so the progression continues from there. Each change is shown with its reason and can be undone
 - Only sessions made from a template carry a level (generated plans; older stored plans get it by matching their workouts against the templates). Session types, weeks and recovery weeks never change automatically
 - Not planned for now: morning HRV measurement with the H9, wellness data from intervals.icu, a plan-free "workout of the day"
@@ -231,8 +232,9 @@ The plan stays the long-term frame. Each day is adjusted to how the rider feels,
 
 ### Phase 7 – Adaptive plan (§3.7)
 - Domain: readiness from check-in, form and recent rides; today's advice (decision table, move or leave out); progression from ride outcomes; reduced template variants; template level stored on plan sessions
-- Data: check-in and session RPE stored per ride (Room migration)
-- UI: check-in on the today card, advice with reasons and undo, RPE question after the ride, a note when later sessions were adjusted
+- Data: check-ins in their own table (one per day), readiness and session RPE stored per ride (DB v8). "Delete all rides" also removes the check-ins
+- UI: check-in and advice on today's session screen (the today card shows the readiness), moves with undo; RPE question in the ride summary after every ride except ramp tests – for plan rides it adapts the plan and shows what changed, with undo; adapted sessions are marked in the plan ("eased/raised – planned as …")
+- Status: built, unit-tested and tried on the phone with simulated rides (debug build)
 
 **Done when:** a red check-in moves the day's hard session, and two struggled rides of a type lower that type's next session, both with undo.
 

@@ -30,7 +30,8 @@ class PlanAdaptationTest {
         raisedSec: Int = 0,
         loweredSec: Int = 0,
         date: LocalDate = plan.dateOf(plan.session(id)!!),
-    ) = SessionOutcome(id, date, readiness, finished, hardSec = 1200, raisedSec = raisedSec, loweredSec = loweredSec, rpe = rpe)
+        lastStepIndex: Int? = null,
+    ) = SessionOutcome(id, date, readiness, finished, hardSec = 1200, raisedSec = raisedSec, loweredSec = loweredSec, rpe = rpe, lastStepIndex = lastStepIndex)
 
     private fun ridesFor(outcomes: List<SessionOutcome>) =
         outcomes.mapIndexed { i, o -> LinkedRide(o.sessionId, i.toLong(), if (o.finished) 3600 else 1200, o.finished) }
@@ -69,6 +70,12 @@ class PlanAdaptationTest {
         assertThat(a.plan.sessions.map { it.id to a.plan.dateOf(it) }).isEqualTo(plan.sessions.map { it.id to plan.dateOf(it) })
         assertThat(a.plan.sessions.filter { it.type != SessionType.Threshold })
             .isEqualTo(plan.sessions.filter { it.type != SessionType.Threshold })
+
+        // The planned level stays, so the plan can show what was adjusted.
+        val adjusted = a.plan.sessions.filter { it.type == SessionType.Threshold }
+        assertThat(adjusted.map { it.baseLevel }).isEqualTo(listOf(0, 1, 2, 3, 4, 5))
+        assertThat(adjusted.map { it.adjustment }).isEqualTo(listOf(0, 0, -1, -1, -1, -1))
+        assertThat(plan.sessions.all { it.adjustment == 0 }).isTrue()
     }
 
     @Test fun struggledTwiceStepsBack() {
@@ -144,7 +151,7 @@ class PlanAdaptationTest {
     }
 
     @Test fun verdicts() {
-        fun v(o: SessionOutcome) = PlanAdaptation.verdict(SessionType.Threshold, o)
+        fun v(o: SessionOutcome) = PlanAdaptation.verdict(plan.session(week1)!!, o)
         assertThat(v(outcome(week1))).isEqualTo(OutcomeVerdict.AsExpected)
         assertThat(v(outcome(week1, rpe = null))).isEqualTo(OutcomeVerdict.AsExpected)
         assertThat(v(outcome(week1, finished = false))).isEqualTo(OutcomeVerdict.TooHard)
@@ -158,6 +165,47 @@ class PlanAdaptationTest {
         // Too little hard time: intensity changes do not count.
         assertThat(v(outcome(week1, raisedSec = 200).copy(hardSec = 200))).isEqualTo(OutcomeVerdict.AsExpected)
         // RPE is judged per type: 9 is fine for VO2max.
-        assertThat(PlanAdaptation.verdict(SessionType.Vo2Max, outcome(week1, rpe = 9))).isEqualTo(OutcomeVerdict.AsExpected)
+        val vo2 = plan.sessions.first { it.type == SessionType.Vo2Max }
+        assertThat(PlanAdaptation.verdict(vo2, outcome(week1, rpe = 9))).isEqualTo(OutcomeVerdict.AsExpected)
+    }
+
+    /** Threshold 3×6 (week 1): warm-up ramp is step 0, the first interval step 1. */
+    @Test fun stoppingCountsOnlyDuringTheIntervals() {
+        fun v(o: SessionOutcome) = PlanAdaptation.verdict(plan.session(week1)!!, o)
+        assertThat(PlanAdaptation.firstIntervalStep(plan.session(week1)!!.workout)).isEqualTo(1)
+        // Stopped in the warm-up: says nothing about the intervals, whatever the RPE.
+        assertThat(v(outcome(week1, finished = false, lastStepIndex = 0))).isEqualTo(OutcomeVerdict.Inconclusive)
+        assertThat(v(outcome(week1, finished = false, lastStepIndex = 0, rpe = 9))).isEqualTo(OutcomeVerdict.Inconclusive)
+        // Stopped during the intervals: struggled, unless rated easy (stopped for another reason).
+        assertThat(v(outcome(week1, finished = false, lastStepIndex = 1, rpe = null))).isEqualTo(OutcomeVerdict.TooHard)
+        assertThat(v(outcome(week1, finished = false, lastStepIndex = 3, rpe = 7))).isEqualTo(OutcomeVerdict.TooHard)
+        assertThat(v(outcome(week1, finished = false, lastStepIndex = 3, rpe = 3))).isEqualTo(OutcomeVerdict.Inconclusive)
+        // A finished ride reached everything.
+        assertThat(v(outcome(week1, lastStepIndex = 6, rpe = 3))).isEqualTo(OutcomeVerdict.TooEasy)
+    }
+
+    @Test fun firstIntervalOfThirtyFifteen() {
+        val w = WorkoutTemplates.create(SessionType.ShortIntervals, 2, 60, "s", "")
+        val i = PlanAdaptation.firstIntervalStep(w)
+        assertThat(w.flatten()[i].label).isEqualTo("On")
+        assertThat(w.flatten().take(i).none { it.label == "On" }).isTrue()
+    }
+
+    /** A test ride ended after a minute and rated easy changes nothing. */
+    @Test fun shortTestRideChangesNothing() {
+        val a = adapt(outcome(week1), outcome(week2, finished = false, lastStepIndex = 0, rpe = 2))
+        assertThat(a.changes).isEmpty()
+        assertThat(adapt(outcome(week1), outcome(week2, finished = false, lastStepIndex = 0, rpe = null)).changes).isEmpty()
+    }
+
+    /** Rides that do not count are skipped, so the struggles around one are still "in a row". */
+    @Test fun inconclusiveRidesAreSkipped() {
+        val a = adapt(
+            outcome(week1, finished = false),
+            outcome(week2, finished = false, lastStepIndex = 0),
+            outcome("p-w3-thu", finished = false),
+            today = LocalDate.of(2026, 12, 4),
+        )
+        assertThat(a.changes.single().reason).isEqualTo(AdaptReason.StruggledTwice)
     }
 }

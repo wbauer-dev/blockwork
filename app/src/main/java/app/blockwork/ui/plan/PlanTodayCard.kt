@@ -19,6 +19,7 @@ import app.blockwork.domain.plan.LinkedRide
 import app.blockwork.domain.plan.PlanProgress
 import app.blockwork.domain.plan.SessionStatus
 import app.blockwork.domain.plan.TrainingPlan
+import app.blockwork.domain.training.Readiness
 import app.blockwork.ui.common.formatMinutes
 import java.time.LocalDate
 
@@ -27,6 +28,8 @@ import java.time.LocalDate
 fun PlanTodayCard(
     plan: TrainingPlan?,
     rides: List<LinkedRide>,
+    /** Today's readiness; null until the rider checked in. */
+    readiness: Readiness?,
     onOpenPlan: () -> Unit,
     onOpenSession: (String) -> Unit,
 ) {
@@ -54,6 +57,13 @@ fun PlanTodayCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s.workout.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Text(formatMinutes(s.workout.durationSec), style = MaterialTheme.typography.labelLarge)
+                }
+                if (plan.dateOf(s) == today) {
+                    if (readiness != null) {
+                        ReadinessLine(readiness)
+                    } else {
+                        Text("Tap to check in before you ride", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }

@@ -34,6 +34,12 @@ interface RideDao {
     @Query("SELECT * FROM rides WHERE plannedSessionId IS NOT NULL AND finished = 1")
     fun observePlanRides(): Flow<List<RideEntity>>
 
+    @Query("SELECT * FROM rides WHERE plannedSessionId IS NOT NULL AND finished = 1")
+    suspend fun planRides(): List<RideEntity>
+
+    @Query("UPDATE rides SET rpe = :rpe WHERE id = :id")
+    suspend fun setRpe(id: Long, rpe: Int?)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSample(sample: RideSampleEntity)
 
@@ -58,11 +64,15 @@ interface RideDao {
     @Query("DELETE FROM rides")
     suspend fun deleteAllRides()
 
-    /** Removes every ride and all recorded samples and RR intervals. */
+    @Query("DELETE FROM check_ins")
+    suspend fun deleteAllCheckIns()
+
+    /** Removes every ride, all recorded samples and RR intervals, and the readiness check-ins. */
     @Transaction
     suspend fun deleteAll() {
         deleteAllSamples()
         deleteAllRrIntervals()
         deleteAllRides()
+        deleteAllCheckIns()
     }
 }
