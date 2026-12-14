@@ -2,7 +2,9 @@
 
 Android app for structured indoor cycling: Polar H9 (BLE Heart Rate Service) + Wahoo KICKR Core (FTMS, ERG mode only),
 interval workouts, rule-based plan generator, workout import, FIT export, optional intervals.icu upload. The INTERNET
-permission is used **only** for intervals.icu (personal API key, opt-in); add no other network access. See [PLAN.md](PLAN.md) for scope and phases.
+permission is used **only** for (1) intervals.icu (personal API key, opt-in) and (2) the opt-in daily update check
+against GitHub's public releases API (`api.github.com/repos/wbauer-dev/blockwork/releases/latest`, no ride data sent,
+notify only, never downloads or installs). Add no other network access. See [PLAN.md](PLAN.md) for scope and phases.
 
 ## Build & test
 - `./gradlew test` – all JVM unit tests (domain + ble parsers)

@@ -6,6 +6,7 @@ import app.blockwork.ble.BleScanner
 import app.blockwork.BuildConfig
 import app.blockwork.ble.BleSmartTrainer
 import app.blockwork.data.intervals.IntervalsClient
+import app.blockwork.data.update.ReleaseClient
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -46,4 +47,8 @@ object AppModule {
     @Provides
     @Singleton
     fun intervalsClient() = IntervalsClient(userAgent = "Blockwork/${BuildConfig.VERSION_NAME} (Android)")
+
+    @Provides
+    @Singleton
+    fun releaseClient() = ReleaseClient(userAgent = "Blockwork/${BuildConfig.VERSION_NAME} (Android)")
 }

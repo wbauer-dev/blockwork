@@ -37,6 +37,7 @@ import androidx.core.content.IntentCompat
 import app.blockwork.ui.history.RideDetailScreen
 import app.blockwork.ui.workouts.WorkoutDetailScreen
 import app.blockwork.ui.workouts.WorkoutListScreen
+import app.blockwork.update.UpdateChecker
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var trainingController: TrainingController
     @Inject lateinit var settingsRepository: SettingsRepository
     @Inject lateinit var importHolder: ExternalImportHolder
+    @Inject lateinit var updateChecker: UpdateChecker
 
     /** Set when a file was opened with / shared to the app. */
     private val openImport = mutableStateOf(false)
@@ -187,6 +189,11 @@ class MainActivity : ComponentActivity() {
             importHolder.pending.value = request
             openImport.value = true
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        updateChecker.checkIfDue() // opt-in, at most once a day
     }
 
     override fun onResume() {

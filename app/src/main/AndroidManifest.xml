@@ -16,7 +16,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Only for uploading rides to intervals.icu, after the user connected an API key -->
+    <!-- Only for uploading rides to intervals.icu (after the user connected an API key) and for the
+         opt-in daily check for a newer release on GitHub (api.github.com) -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

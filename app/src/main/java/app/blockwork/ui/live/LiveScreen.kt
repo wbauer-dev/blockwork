@@ -57,6 +57,7 @@ import app.blockwork.training.TrainingController
 import app.blockwork.ui.common.BluetoothAccessBanner
 import app.blockwork.ui.common.DeviceStatusCard
 import app.blockwork.ui.common.KeepScreenOn
+import app.blockwork.update.UpdateChecker
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlin.math.roundToInt
@@ -69,12 +70,19 @@ class LiveViewModel @Inject constructor(
     rides: RideRepository,
     readiness: DailyReadiness,
     private val settingsRepository: SettingsRepository,
+    private val updates: UpdateChecker,
 ) : ViewModel() {
     val readiness = readiness.on(java.time.LocalDate.now()).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val plan = plans.activePlan.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val planRides = rides.planRides.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val settings = settingsRepository.settings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val hasRides = rides.rides.map { it.isNotEmpty() }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val update = updates.available.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    fun hideUpdate() {
+        viewModelScope.launch { updates.dismiss() }
+    }
 
     fun hideOnboarding() {
         viewModelScope.launch { settingsRepository.dismissOnboarding() }
@@ -98,6 +106,7 @@ fun LiveScreen(
     val hasRides by viewModel.hasRides.collectAsStateWithLifecycle()
     val planRides by viewModel.planRides.collectAsStateWithLifecycle()
     val readiness by viewModel.readiness.collectAsStateWithLifecycle()
+    val update by viewModel.update.collectAsStateWithLifecycle()
     val session by viewModel.training.state.collectAsStateWithLifecycle()
     val dm = viewModel.devices
     val hrStatus by dm.heartRateStatus.collectAsStateWithLifecycle()
@@ -128,6 +137,7 @@ fun LiveScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             BluetoothAccessBanner(permissions, btOn, simulation, dm::onPermissionsChanged)
+            update?.takeIf { !it.dismissed && session == null }?.let { UpdateBanner(it, viewModel::hideUpdate) }
             settings?.takeIf { !it.onboardingDismissed }?.let { st ->
                 GettingStartedCard(
                     steps = listOf(

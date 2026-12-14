@@ -22,7 +22,7 @@ An Android app for structured indoor cycling. It runs on a phone and controls a 
 ### Out of scope (for now)
 - Slope/resistance simulation, virtual routes, multiplayer
 - ANT+, other trainers or sensors (the architecture still allows adding them)
-- Cloud accounts, sync, or any network access beyond the optional intervals.icu upload
+- Cloud accounts, sync, or any network access beyond the optional intervals.icu upload and the opt-in update check
 - iOS, Wear OS
 
 ## 2. Tech stack
@@ -143,7 +143,8 @@ Import works through the Android file picker and "Open with / Share to app". Imp
 - Upload to Strava or Garmin Connect is done manually with the exported file
 - **intervals.icu upload (opt-in):** personal API key (HTTP Basic, athlete id `0`), stored Keystore-encrypted. `POST /api/v1/athlete/0/activities` with the FIT file (incl. HRV/RR messages); 201 = created, 200 = duplicate (intervals.icu de-duplicates by file hash). Auto upload after each ride ≥ 5 min via WorkManager (network constraint, exponential backoff, gives up after 8 attempts); manual upload/retry on the ride screen. Status per ride in `rides.intervals*` (DB v7)
 - **Strava API: dropped** (API access requires a subscription). The implementation (OAuth, Keystore-encrypted tokens, upload with polling) is parked on branch `feature/strava-upload`
-- Network access is used only for intervals.icu
+- **Update check (opt-in, Settings → App updates):** at most once a day on app start (release builds, never during a workout), `GET api.github.com/repos/wbauer-dev/blockwork/releases/latest` without an account; if the tag is newer than the installed versionName, a notice on the home screen links to the release page. Notify only: the user downloads and installs the APK by hand (no `REQUEST_INSTALL_PACKAGES`)
+- Network access is used only for intervals.icu and the update check
 
 ### 3.7 Daily readiness & plan adaptation
 
@@ -247,7 +248,7 @@ The plan stays the long-term frame. Each day is adjusted to how the rider feels,
 
 ## 6. Data protection
 
-- All ride and heart-rate data stays on the phone. It only leaves the phone as a FIT file the user explicitly exports, or as an upload to intervals.icu after the user connected their own API key (opt-in, can be disconnected anytime).
+- All ride and heart-rate data stays on the phone. It only leaves the phone as a FIT file the user explicitly exports, or as an upload to intervals.icu after the user connected their own API key (opt-in, can be disconnected anytime). The opt-in update check sends no app data; GitHub sees only the phone's IP address and a generic User-Agent.
 - Heart-rate data is health data (Art. 9 GDPR). During development, use **simulated or synthetic data only** for tests, sample files and AI-assisted work, and never paste real ride recordings or HR exports into prompts.
 
 ## 7. Risks & open points

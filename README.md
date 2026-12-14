@@ -46,6 +46,7 @@ Tested with a Polar H9 and a Wahoo KICKR Core on Android 17.
 ## Privacy
 
 - The app uses the internet **only for the optional intervals.icu upload**, and only after you connect an API key. Without it, rides, heart rate and settings stay on the phone.
+- If you switch on **Settings → App updates**, the app also asks GitHub once a day whether a newer release exists. That request contains no data from the app; GitHub sees only your IP address.
 - The API key is stored encrypted with a key from the Android Keystore.
 - App data is excluded from Android cloud backup and device transfer.
 - Otherwise data only leaves the phone when you export a FIT file or share a workout or plan yourself.

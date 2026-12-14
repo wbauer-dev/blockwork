@@ -38,11 +38,14 @@ You can switch the permission off again after installing.
    1. Set your FTP: **Settings → FTP**, or ride the built-in **FTP ramp test**.
    2. Pair your devices: **Bluetooth icon**, then tap your heart rate strap and your trainer. Close other trainer apps (Zwift, Wahoo) first, because a trainer accepts only one controlling app.
    3. Ride a workout, or create a training plan.
-3. When you start the first workout, allow **notifications**. The notification keeps the workout running with the screen off and has pause/skip buttons.
+3. Optional: switch on **Settings → App updates** to be told when a new version is out.
+4. When you start the first workout, allow **notifications**. The notification keeps the workout running with the screen off and has pause/skip buttons.
 
 ## Updates
 
-Download the new APK from the releases page and install it the same way. Android installs it over the old version and **keeps your data**. That works because every release is signed with the same key.
+To hear about new versions, switch on **Settings → App updates**. Once a day Blockwork then asks GitHub whether there's a newer release and shows a notice on the home screen. The request contains no data from the app; GitHub sees only your IP address.
+
+To update, tap **Release page** in the notice (or open the releases page yourself), download the new APK and install it the same way. Android installs it over the old version and **keeps your data**. That works because every release is signed with the same key.
 
 ## Verifying the download (optional)
 
