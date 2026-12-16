@@ -224,7 +224,7 @@ abstract class BleSensorDevice(protected val context: Context) : SensorDevice {
         override fun getMinLogPriority(): Int = Log.INFO
 
         override fun log(priority: Int, message: String) {
-            Log.println(priority, TAG, message)
+            Log.println(priority, TAG, withoutValue(message))
         }
 
         private fun Data.string(): String? = getStringValue(0)?.trim()?.trimEnd('\u0000')
@@ -232,6 +232,9 @@ abstract class BleSensorDevice(protected val context: Context) : SensorDevice {
 
     companion object {
         private const val TAG = "BleSensor"
+
+        /** The library logs every received payload. Heart rate is health data and must not end up in logcat. */
+        internal fun withoutValue(message: String): String = message.substringBefore(", value: ")
 
         internal fun errorMessage(e: Exception): String = when (e) {
             is BluetoothDisabledException -> "Bluetooth is off"
