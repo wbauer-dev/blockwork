@@ -48,6 +48,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.graphics.Color
 import app.blockwork.data.rides.RideRepository
 import app.blockwork.devices.DeviceManager
+import app.blockwork.domain.devices.DeviceKind
 import app.blockwork.plan.DailyReadiness
 import app.blockwork.ui.plan.PlanTodayCard
 import kotlinx.coroutines.flow.SharingStarted
@@ -178,10 +179,12 @@ fun LiveScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DeviceStatusCard(
                     Icons.Default.Favorite, "Heart rate", paired.heartRateMonitor?.name, hrStatus,
+                    onRetryPairing = { dm.retryPairing(DeviceKind.HeartRateMonitor) },
                     Modifier.weight(1f),
                 )
                 DeviceStatusCard(
                     Icons.AutoMirrored.Filled.DirectionsBike, "Trainer", paired.trainer?.name, trainerStatus,
+                    onRetryPairing = { dm.retryPairing(DeviceKind.Trainer) },
                     Modifier.weight(1f),
                 )
             }

@@ -7,6 +7,20 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class ConnectionState { Disconnected, Connecting, Connected }
 
+/**
+ * System-level Bluetooth pairing (bonding) with a sensor. Most sensors work without it, so
+ * [Idle] covers both "bonded" and "not bonded, nothing going on".
+ */
+enum class PairingState {
+    Idle,
+
+    /** The system is pairing, usually with a dialog on screen. Reconnecting now would break it. */
+    InProgress,
+
+    /** Pairing failed, was declined, or the sensor lost its key. Every further connect prompts again. */
+    Failed,
+}
+
 enum class DeviceKind { HeartRateMonitor, Trainer }
 
 /** A device found while scanning. */
@@ -33,6 +47,7 @@ data class DeviceStatus(
     val firmware: String? = null,
     /** Last connection error, cleared on successful connect. */
     val error: String? = null,
+    val pairing: PairingState = PairingState.Idle,
 )
 
 /** Common part of all sensors. Implementations must be safe to call from any coroutine. */
@@ -41,11 +56,14 @@ interface SensorDevice {
 
     /**
      * Connects to [address] and suspends until the device is ready (true) or the attempt
-     * failed (false). Never throws except for cancellation.
+     * failed (false). Never throws except for cancellation. [name] is the advertised name, if known.
      */
-    suspend fun connect(address: String): Boolean
+    suspend fun connect(address: String, name: String? = null): Boolean
 
     suspend fun disconnect()
+
+    /** Sets [DeviceStatus.pairing] back to [PairingState.Idle], so that connecting is allowed again. */
+    fun resetPairing() = Unit
 }
 
 interface HeartRateMonitor : SensorDevice {

@@ -12,6 +12,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.blockwork.domain.devices.ConnectionState
 import app.blockwork.domain.devices.DeviceStatus
+import app.blockwork.domain.devices.PairingState
 
 val ConnectedGreen = Color(0xFF2E9D57)
 val ConnectingAmber = Color(0xFFE0A100)
@@ -37,12 +39,20 @@ fun ConnectionState.label(): String = when (this) {
     ConnectionState.Disconnected -> "Disconnected"
 }
 
+/** The app has stopped connecting because pairing failed; needs the user (see [DeviceStatusCard]'s retry). */
+val DeviceStatus.needsPairing: Boolean
+    get() = connection == ConnectionState.Disconnected && pairing == PairingState.Failed
+
+const val PAIRING_FAILED_HELP = "Pairing failed. Try again and confirm every pairing dialog. " +
+    "If it keeps failing, remove the sensor in Android's Bluetooth settings first."
+
 @Composable
 fun DeviceStatusCard(
     icon: ImageVector,
     title: String,
     pairedName: String?,
     status: DeviceStatus,
+    onRetryPairing: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Card(modifier = modifier) {
@@ -64,7 +74,14 @@ fun DeviceStatusCard(
                 status.batteryPercent?.let { Text("· Battery $it %", style = MaterialTheme.typography.bodySmall) }
             }
             val error = status.error
-            if (status.connection != ConnectionState.Connected && error != null) {
+            if (status.needsPairing) {
+                Text(
+                    PAIRING_FAILED_HELP,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = onRetryPairing) { Text("Try again") }
+            } else if (status.connection != ConnectionState.Connected && error != null) {
                 Text(
                     error,
                     style = MaterialTheme.typography.bodySmall,

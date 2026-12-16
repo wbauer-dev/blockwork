@@ -28,6 +28,8 @@ class BleHeartRateMonitor(context: Context) : BleSensorDevice(context), HeartRat
         _heartRate.value = null
     }
 
+    override fun asksForPairing(name: String?): Boolean = isKnownToAskForPairing(name)
+
     private inner class Manager : SensorBleManager() {
         private var measurement: BluetoothGattCharacteristic? = null
 
@@ -49,5 +51,10 @@ class BleHeartRateMonitor(context: Context) : BleSensorDevice(context), HeartRat
         override fun invalidate() {
             measurement = null
         }
+    }
+
+    internal companion object {
+        /** Only models where this was observed (docs/devices.md); others must not be forced to pair. */
+        fun isKnownToAskForPairing(name: String?): Boolean = name?.startsWith("Polar H9") == true
     }
 }

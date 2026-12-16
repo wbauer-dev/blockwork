@@ -5,10 +5,16 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.util.Log
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import app.blockwork.domain.devices.ConnectionState
 import app.blockwork.domain.devices.DeviceStatus
+import app.blockwork.domain.devices.PairingState
 import app.blockwork.domain.devices.SensorDevice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +29,7 @@ import no.nordicsemi.android.ble.exception.RequestFailedException
 import no.nordicsemi.android.ble.data.Data
 import no.nordicsemi.android.ble.ktx.suspend
 import no.nordicsemi.android.ble.observer.ConnectionObserver
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Base for BLE sensors: connection handling, status flow and Device Information / Battery reads.
@@ -42,10 +49,57 @@ abstract class BleSensorDevice(protected val context: Context) : SensorDevice {
     private val adapter
         get() = context.getSystemService(BluetoothManager::class.java)?.adapter
 
+    /**
+     * True if the sensor [name] asks for pairing on its own when it is not paired. Android then shows
+     * one dialog for the sensor's request and another for the pairing itself. Starting the pairing
+     * from our side first saves the first one.
+     */
+    protected open fun asksForPairing(name: String?): Boolean = false
+
+    @Volatile private var pairOnConnect = false
+
+    private val watchingPairing = AtomicBoolean(false)
+
+    private val pairingReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, intent: Intent) {
+            val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+            if (device == null || device.address != _status.value.address) return
+            val state = PairingEvents.stateFor(
+                intent.action,
+                intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR),
+                intent.getIntExtra(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.ERROR),
+            ) ?: return
+            Log.i(TAG, "pairing ${device.address}: ${intent.action} -> $state")
+            _status.update { it.copy(pairing = state) }
+        }
+    }
+
+    private fun watchPairing() {
+        if (!watchingPairing.compareAndSet(false, true)) return
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_PAIRING_REQUEST)
+            addAction(BluetoothDevice.ACTION_KEY_MISSING)
+        }
+        // Exported, because the Bluetooth stack does not run under the system UID. Only the system
+        // can send these protected broadcasts.
+        ContextCompat.registerReceiver(context, pairingReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+    }
+
+    override fun resetPairing() {
+        _status.update { it.copy(pairing = PairingState.Idle) }
+    }
+
     protected fun observe(m: BleManager) {
         m.connectionObserver = object : ConnectionObserver {
             override fun onDeviceConnecting(device: BluetoothDevice) = set(ConnectionState.Connecting)
-            override fun onDeviceConnected(device: BluetoothDevice) = set(ConnectionState.Connecting)
+            override fun onDeviceConnected(device: BluetoothDevice) {
+                set(ConnectionState.Connecting)
+                if (pairOnConnect && device.bondState == BluetoothDevice.BOND_NONE) {
+                    Log.i(TAG, "starting pairing before the sensor asks: ${device.createBond()}")
+                }
+            }
+
             override fun onDeviceReady(device: BluetoothDevice) = set(ConnectionState.Connected)
             override fun onDeviceDisconnecting(device: BluetoothDevice) = Unit
 
@@ -70,7 +124,7 @@ abstract class BleSensorDevice(protected val context: Context) : SensorDevice {
         }
     }
 
-    override suspend fun connect(address: String): Boolean {
+    override suspend fun connect(address: String, name: String?): Boolean {
         val adapter = adapter
         if (adapter == null || !adapter.isEnabled) {
             _status.update { it.copy(connection = ConnectionState.Disconnected, address = address, error = "Bluetooth is off") }
@@ -82,12 +136,16 @@ abstract class BleSensorDevice(protected val context: Context) : SensorDevice {
             _status.update { it.copy(error = "Invalid address $address") }
             return false
         }
-        _status.update { it.copy(address = address, name = device.name ?: it.name) }
+        _status.update { it.copy(address = address, name = device.name ?: name ?: it.name) }
+        watchPairing()
+        pairOnConnect = asksForPairing(device.name ?: name)
+        // The sensor is only ready once paired, so leave time to answer the dialog.
+        val pairing = pairOnConnect && device.bondState != BluetoothDevice.BOND_BONDED
         return try {
             manager.connect(device)
                 .retry(2, 500)
                 .useAutoConnect(false)
-                .timeout(CONNECT_TIMEOUT_MS)
+                .timeout(if (pairing) CONNECT_AND_PAIR_TIMEOUT_MS else CONNECT_TIMEOUT_MS)
                 .suspend()
             set(ConnectionState.Connected)
             true
@@ -109,7 +167,8 @@ abstract class BleSensorDevice(protected val context: Context) : SensorDevice {
             // not connected – nothing to do
         }
         onDisconnected()
-        _status.update { it.copy(connection = ConnectionState.Disconnected) }
+        if (watchingPairing.compareAndSet(true, false)) context.unregisterReceiver(pairingReceiver)
+        _status.update { it.copy(connection = ConnectionState.Disconnected, pairing = PairingState.Idle) }
     }
 
     /** Applies Device Information / Battery values read by the manager. */
@@ -196,5 +255,6 @@ abstract class BleSensorDevice(protected val context: Context) : SensorDevice {
 
         private const val NOT_REACHABLE = "Not reachable – is the device awake and nearby?"
         private const val CONNECT_TIMEOUT_MS = 20_000L
+        private const val CONNECT_AND_PAIR_TIMEOUT_MS = 45_000L
     }
 }

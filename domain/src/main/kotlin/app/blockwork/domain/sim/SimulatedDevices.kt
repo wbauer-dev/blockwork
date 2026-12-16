@@ -38,7 +38,7 @@ abstract class SimulatedDevice(
     override val status: StateFlow<DeviceStatus> = _status.asStateFlow()
     private var job: Job? = null
 
-    override suspend fun connect(address: String): Boolean {
+    override suspend fun connect(address: String, name: String?): Boolean {
         job?.cancel()
         _status.value = DeviceStatus(
             connection = ConnectionState.Connected,

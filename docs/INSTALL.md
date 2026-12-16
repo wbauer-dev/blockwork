@@ -41,6 +41,12 @@ You can switch the permission off again after installing.
 3. Optional: switch on **Settings → App updates** to be told when a new version is out.
 4. When you start the first workout, allow **notifications**. The notification keeps the workout running with the screen off and has pause/skip buttons.
 
+### Android asks to pair the heart rate strap
+
+Some straps, such as the Polar H9, have to be paired with the phone. Confirm Android's dialog right away, because an unanswered dialog makes the pairing fail. With other straps Android may show two dialogs in a row; confirm both. This happens only once; after that the strap connects without asking.
+
+If Blockwork shows **Pairing failed**, tap **Try again** and confirm the dialog. If it keeps failing, open Android's **Settings → Connected devices**, choose the strap, tap **Forget**, and then try again.
+
 ## Updates
 
 To hear about new versions, switch on **Settings → App updates**. Once a day Blockwork then asks GitHub whether there's a newer release and shows a notice on the home screen. The request contains no data from the app; GitHub sees only your IP address.

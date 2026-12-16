@@ -12,7 +12,7 @@ Values marked [ ] are still open; they are read by the app at runtime or tested 
 | Advertised 16-bit services (incomplete list) | `0x180D` (Heart Rate), `0xFEEE` (Polar Electro, proprietary) |
 | Manufacturer data | Company `0x006B` (Polar Electro Oy) |
 | Tx power level | 4 dBm |
-| Bonding | Already bonded with the phone (Android bonding). The app must work with both bonded and unbonded devices |
+| Bonding | Already bonded with the phone (Android bonding). The app must work with both bonded and unbonded devices. If not bonded, the H9 itself asks for it with an SMP Security Request about 0.4 s after connecting. Android 17 (Samsung) then shows two consent dialogs for this one pairing: `EXTRA_PAIRING_CONTEXT` 0, then 1 about 0.2 s after the first is accepted (2026-12-16). Bonded reconnects show no dialog. The app therefore starts the pairing itself right after connecting to an unbonded H9, which leaves a single dialog (verified on the phone, 2026-12-16) |
 | Battery Service 0x180F present | Yes (read by the app) |
 | Model / firmware | H9 / 5.0.0 |
 | HR Measurement flags / RR intervals | Not needed in advance: the parser covers every flag combination in the spec. This is checked in-app in Phase 1 (on the device only, no HR values in prompts) |

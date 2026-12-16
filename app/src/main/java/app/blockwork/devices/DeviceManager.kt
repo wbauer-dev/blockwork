@@ -88,8 +88,8 @@ class DeviceManager @Inject constructor(
         supervise(
             environment.map { env ->
                 when {
-                    env.devices.useSimulation -> simHeartRate to SIM_ADDRESS
-                    env.bleReady -> env.devices.heartRateMonitor?.let { bleHeartRate to it.address }
+                    env.devices.useSimulation -> Target(simHeartRate, SIM_ADDRESS)
+                    env.bleReady -> env.devices.heartRateMonitor?.let { Target(bleHeartRate, it.address, it.name) }
                     else -> null
                 }
             },
@@ -97,8 +97,8 @@ class DeviceManager @Inject constructor(
         supervise(
             environment.map { env ->
                 when {
-                    env.devices.useSimulation -> simTrainer to SIM_ADDRESS
-                    env.bleReady -> env.devices.trainer?.let { bleTrainer to it.address }
+                    env.devices.useSimulation -> Target(simTrainer, SIM_ADDRESS)
+                    env.bleReady -> env.devices.trainer?.let { Target(bleTrainer, it.address, it.name) }
                     else -> null
                 }
             },
@@ -116,20 +116,28 @@ class DeviceManager @Inject constructor(
 
     suspend fun setSimulation(enabled: Boolean) = settings.setUseSimulation(enabled)
 
+    /** Connects again after pairing failed; until then the sensor is left alone (see [ConnectionSupervisor]). */
+    fun retryPairing(kind: DeviceKind) = when (kind) {
+        DeviceKind.HeartRateMonitor -> heartRateMonitor.value.resetPairing()
+        DeviceKind.Trainer -> trainer.value.resetPairing()
+    }
+
     suspend fun setTargetPower(watts: Int): ControlResult = trainer.value.setTargetPower(watts)
 
     suspend fun releaseTrainerControl(): ControlResult = trainer.value.releaseControl()
 
     /** One supervisor per device slot; restarts when the target device/address changes. */
-    private fun supervise(target: Flow<Pair<SensorDevice, String>?>) {
+    private fun supervise(target: Flow<Target?>) {
         scope.launch {
             target.distinctUntilChanged().collectLatest { t ->
-                if (t != null) ConnectionSupervisor(t.first).maintain(t.second)
+                if (t != null) ConnectionSupervisor(t.device).maintain(t.address, t.name)
             }
         }
     }
 
     private fun <T> Flow<T>.eager(initial: T): StateFlow<T> = stateIn(scope, SharingStarted.Eagerly, initial)
+
+    private data class Target(val device: SensorDevice, val address: String, val name: String? = null)
 
     private data class Environment(val devices: DeviceSettings, val bleReady: Boolean)
 

@@ -18,6 +18,7 @@ android {
 
 dependencies {
     api(project(":domain"))
+    implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.nordic.ble)
     implementation(libs.nordic.ble.ktx)

@@ -82,6 +82,8 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import app.blockwork.data.TrainingPage
 import app.blockwork.data.UserSettings
+import app.blockwork.devices.DeviceManager
+import app.blockwork.domain.devices.DeviceKind
 import app.blockwork.training.TrainingController
 import app.blockwork.plan.PlanAdapter
 import kotlinx.coroutines.sync.Mutex
@@ -97,6 +99,8 @@ import app.blockwork.ui.common.ConnectedGreen
 import app.blockwork.ui.common.ConnectingAmber
 import app.blockwork.ui.common.HeartRateChart
 import app.blockwork.ui.common.KeepScreenOn
+import app.blockwork.ui.common.PAIRING_FAILED_HELP
+import app.blockwork.ui.common.needsPairing
 import app.blockwork.ui.common.WorkoutProfile
 import app.blockwork.ui.common.formatDuration
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -109,6 +113,7 @@ class TrainingViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val rides: RideRepository,
     private val planAdapter: PlanAdapter,
+    val devices: DeviceManager,
 ) : ViewModel() {
     val userSettings: StateFlow<UserSettings?> = settings.settings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -262,6 +267,7 @@ fun TrainingScreen(onBack: () -> Unit, onDone: () -> Unit, viewModel: TrainingVi
             }
             else -> Running(
                 s,
+                devices = viewModel.devices,
                 maxHeartRate = settings?.maxHeartRate,
                 savedPage = settings?.trainingPage,
                 modifier = content,
@@ -312,6 +318,7 @@ private fun Header(title: String, subtitle: String?, onBack: () -> Unit) {
 @Composable
 private fun Running(
     s: SessionState,
+    devices: DeviceManager,
     maxHeartRate: Int?,
     savedPage: TrainingPage?,
     modifier: Modifier,
@@ -389,7 +396,7 @@ private fun Running(
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Header(s.workoutName, "${formatDuration(s.elapsedSec)} · ${formatDuration(s.remainingSec)} left", onBack)
-        Warnings(s)
+        Warnings(s, devices)
         if (landscape) {
             // Carousel left; what's next and the controls right.
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -551,7 +558,9 @@ private fun powerTint(s: SessionState): Color? {
 }
 
 @Composable
-private fun Warnings(s: SessionState) {
+private fun Warnings(s: SessionState, devices: DeviceManager) {
+    val hrStatus by devices.heartRateStatus.collectAsStateWithLifecycle()
+    val trainerStatus by devices.trainerStatus.collectAsStateWithLifecycle()
     val info = when {
         s.waitingForPedaling -> "Start pedaling to begin the workout"
         s.autoPaused -> "Auto-paused – pedal to continue"
@@ -569,16 +578,28 @@ private fun Warnings(s: SessionState) {
     }
     val messages = buildList {
         if (s.phase == SessionPhase.Paused && !s.autoPaused) add("Paused – trainer at easy resistance")
-        if (!s.trainerConnected) add("Trainer disconnected – reconnecting…")
+        if (!s.trainerConnected && !trainerStatus.needsPairing) add("Trainer disconnected – reconnecting…")
         when (s.controlProblem) {
             null, ControlResult.Success -> Unit
             ControlResult.NotConnected -> Unit
             else -> add("Trainer did not accept the target (${s.controlProblem}) – retrying")
         }
     }
+    if (hrStatus.needsPairing) PairingFailedCard("Heart rate") { devices.retryPairing(DeviceKind.HeartRateMonitor) }
+    if (trainerStatus.needsPairing) PairingFailedCard("Trainer") { devices.retryPairing(DeviceKind.Trainer) }
     messages.forEach {
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
             Text(it, Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun PairingFailedCard(sensor: String, onRetry: () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+        Row(Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("$sensor: $PAIRING_FAILED_HELP", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onRetry) { Text("Try again") }
         }
     }
 }
