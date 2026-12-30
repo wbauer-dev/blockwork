@@ -2,6 +2,7 @@ package app.blockwork.domain.plan
 
 import app.blockwork.domain.io.PlanJson
 import app.blockwork.domain.io.WorkoutImportException
+import app.blockwork.domain.training.BuiltInWorkouts
 import com.google.common.truth.Truth.assertThat
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -141,6 +142,31 @@ class PlanJsonProgressTest {
         val dupDay = PlanJson.encode(plan).replace("\"THURSDAY\"", "\"TUESDAY\"")
         assertThat(assertThrows(WorkoutImportException::class.java) { PlanJson.decode(dupDay, "x", LocalDate.now()) })
             .hasMessageThat().contains("same day")
+    }
+
+    /** A ramp test is ended at exhaustion, around minute 20 of 30 with a correct FTP setting. */
+    @Test fun rampTestEndedAtExhaustionIsDone() {
+        val test = plan.sessions[0]
+        assertThat(test.type).isEqualTo(SessionType.FtpTest)
+        val today = plan.dateOf(test)
+        fun status(session: PlannedSession, minutes: Int) =
+            PlanProgress.status(plan, session, today, listOf(LinkedRide(session.id, 1, minutes * 60, completed = false)))
+        assertThat(status(test, 20)).isEqualTo(SessionStatus.Done)
+        assertThat(status(test, 10)).isEqualTo(SessionStatus.Done)
+        // Stopped in the warmup or right after it.
+        assertThat(status(test, 9)).isEqualTo(SessionStatus.Partial)
+        // Also after storing the plan.
+        val stored = PlanJson.decode(PlanJson.encode(plan, includeIds = true), "orig", plan.startDate, keepIds = true)
+        assertThat(status(stored.session(test.id)!!, 20)).isEqualTo(SessionStatus.Done)
+
+        val ride = LinkedRide(test.id, 1, durationSec = 1200, completed = false)
+        assertThat(PlanProgress.nextSession(plan, today, listOf(ride))).isEqualTo(plan.sessions[1])
+        assertThat(PlanProgress.doneCount(plan, today, listOf(ride))).isEqualTo(1)
+
+        // Only ramp tests: a test of fixed length and interval sessions keep the 80 % rule.
+        val fixedLength = test.copy(workout = BuiltInWorkouts.byId("builtin-2x20")!!.copy(id = test.id, isFtpTest = true))
+        assertThat(status(fixedLength, 20)).isEqualTo(SessionStatus.Partial)
+        assertThat(status(plan.sessions[1], 20)).isEqualTo(SessionStatus.Partial)
     }
 
     @Test fun statuses() {

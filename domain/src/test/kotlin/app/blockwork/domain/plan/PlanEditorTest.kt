@@ -183,6 +183,17 @@ class PlanEditorTest {
             .isEqualTo(PlanEdit.Rejected(Reason.DayTaken, "p-w1-thu"))
     }
 
+    /** The ramp test of Tue 17 Nov, ended at exhaustion after 20 of 30 min, stays where it was ridden. */
+    @Test fun riddenRampTestDoesNotMove() {
+        val test = LinkedRide("p-w1-tue", rideId = 1, durationSec = 1200, completed = false)
+        val edited = PlanEditor.shift(plan, day(1), 1, today = day(1), rides = listOf(test)).ok()
+        assertConsistent(edited)
+        assertThat(edited.dateOf(edited.session("p-w1-tue")!!)).isEqualTo(day(1))
+        assertThat(edited.dateOf(edited.session("p-w1-thu")!!)).isEqualTo(day(4))
+        assertThat(PlanEditor.move(plan, "p-w1-tue", day(2), today = day(1), rides = listOf(test)))
+            .isEqualTo(PlanEdit.Rejected(Reason.AlreadyDone, "p-w1-tue"))
+    }
+
     @Test fun shiftRejections() {
         assertThat(PlanEditor.shift(plan, day(3), -1, today = day(3), rides = emptyList()))
             .isEqualTo(PlanEdit.Rejected(Reason.InThePast, "p-w1-thu"))

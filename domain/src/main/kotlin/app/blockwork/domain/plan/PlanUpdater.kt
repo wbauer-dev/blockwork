@@ -106,7 +106,7 @@ object PlanUpdater {
      */
     const val BREAK_DAYS = 14
 
-    /** Shorter off-plan rides (a device check, an aborted start) are ignored. */
+    /** Shorter off-plan rides (a device check, an aborted start) are ignored; see [isTraining] for ramp tests. */
     const val MIN_RIDE_SEC = 15 * 60
 
     /** A ride did a hard session's work with this share of its interval time … */
@@ -123,7 +123,7 @@ object PlanUpdater {
         val ids = plan.sessions.map { it.id }.toSet()
         val known = rides.filter { !it.date.isAfter(today) }.sortedWith(compareBy({ it.date }, { it.rideId }))
         val offPlan = known.filter {
-            it.plannedSessionId !in ids && it.durationSec >= MIN_RIDE_SEC && !it.date.isBefore(plan.startDate)
+            it.plannedSessionId !in ids && isTraining(it) && !it.date.isBefore(plan.startDate)
         }
         val planned = known.filter { it.plannedSessionId in ids }
         val plannedLinks = planned.map { it.linkedTo(it.plannedSessionId!!) }
@@ -132,14 +132,14 @@ object PlanUpdater {
         val counted = count(plan, current, today, offPlan, planned)
         val links = plannedLinks + counted.map { it.ride.linkedTo(it.session.id) }
 
-        val week = Week(plan, today, known.filter { it.plannedSessionId in ids || it.durationSec >= MIN_RIDE_SEC }, links)
+        val week = Week(plan, today, known.filter { it.plannedSessionId in ids || isTraining(it) }, links)
         val spaced = week.keepHardDaysApart()
         val madeUp = week.makeUpMissed()
 
         val adaptation = PlanAdaptation.adapt(week.plan, today, links, outcomes)
         val adapted = adaptation.changes.map { c -> PlanChange.Adapted(c, week.plan.dateOf(week.plan.session(c.sessionIds.first())!!)) }
         // Never ridden, or not since long before the plan: also a break.
-        val lastRide = known.lastOrNull { it.durationSec >= MIN_RIDE_SEC }?.date
+        val lastRide = known.lastOrNull(::isTraining)?.date
         val afterBreak = lastRide == null || ChronoUnit.DAYS.between(lastRide, today) >= BREAK_DAYS
         val (resumedPlan, resumed) = resume(adaptation.plan, today, links, outcomes, afterBreak)
 
@@ -153,9 +153,13 @@ object PlanUpdater {
         )
     }
 
+    /** Long enough to count as training; a ramp test already is when it counts as done. */
+    private fun isTraining(ride: RiddenWorkout) =
+        ride.durationSec >= if (ride.isFtpTest) PlanProgress.MIN_RAMP_TEST_SEC else MIN_RIDE_SEC
+
     /** Whether [ride] did the work of [session]. */
     fun covers(ride: RiddenWorkout, session: PlannedSession): Boolean = when {
-        session.type == SessionType.FtpTest -> ride.isFtpTest
+        session.type == SessionType.FtpTest -> ride.isFtpTest && PlanProgress.isDone(session, ride.durationSec, ride.completed)
         ride.isFtpTest -> false
         session.type.hard -> PlanProgress.isDone(session, ride.durationSec, ride.completed) && didIntervals(ride, session.workout)
         session.type == SessionType.Recovery && ride.hard -> false
@@ -198,11 +202,9 @@ object PlanUpdater {
             .thenBy { plan.dateOf(it) }
         return plan.sessions.filter { it.id !in linked }.sortedWith(order).mapNotNull { session ->
             val date = plan.dateOf(session)
-            // A test ahead stays: a ramp test ends early by design, so the plan would keep asking for it.
-            val aheadCounts = session.type.hard && session.type != SessionType.FtpTest
             free.filter { ride ->
                 TrainingPlan.mondayOf(ride.date) == TrainingPlan.mondayOf(date) &&
-                    (date.isBefore(today) || ride.date == date || aheadCounts) &&
+                    (date.isBefore(today) || ride.date == date || session.type.hard) &&
                     covers(ride, current.session(session.id)!!)
             }
                 .minByOrNull { abs(ChronoUnit.DAYS.between(it.date, date)) }

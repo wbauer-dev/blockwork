@@ -109,6 +109,19 @@ class PlanUpdaterTest {
         assertThat((u.changes.single() as PlanChange.Counted).session.id).isEqualTo("p-w2-tue")
     }
 
+    /** Ramp test on Tue 8 Dec instead of Thu 10 Dec: the plan does not ask for it again. */
+    @Test fun rampTestAheadIsCounted() {
+        val before = plan.sessions.filter { it.week < 3 }.map { it.id }
+        val rides = ridden(*before.toTypedArray()) + ride(dec(8), BuiltInWorkouts.rampTest, minutes = 20)
+        val u = update(dec(8), rides)
+        assertThat(u.counted.single().session.id).isEqualTo("p-w4-thu")
+        val links = rides.after(u).mapNotNull { r -> r.plannedSessionId?.let { LinkedRide(it, r.rideId, r.durationSec, r.completed) } }
+        assertThat(PlanProgress.status(plan, plan.session("p-w4-thu")!!, dec(8), links)).isEqualTo(SessionStatus.Done)
+        // Short because the FTP setting was too high: counts from 10 min on, an aborted one is ignored.
+        assertThat(update(dec(8), ridden(*before.toTypedArray()) + ride(dec(8), BuiltInWorkouts.rampTest, minutes = 12)).counted).hasSize(1)
+        assertThat(update(dec(8), ridden(*before.toTypedArray()) + ride(dec(8), BuiltInWorkouts.rampTest, minutes = 7)).offPlan).isEmpty()
+    }
+
     @Test fun ridesCountOnlyInTheirOwnWeek() {
         val u = update(nov(30), week1 + ridden("p-w2-thu", "p-w2-sat") + ride(nov(22), sweetSpot))
         assertThat(u.counted).isEmpty()
@@ -310,6 +323,7 @@ class PlanUpdaterTest {
 
     @Test fun randomHistoriesKeepThePlanConsistentAndSettle() {
         val workouts = BuiltInWorkouts.all
+        fun minutes(workout: Workout) = if (workout.isFtpTest) 20 else workout.durationSec / 60
         repeat(400) { seed ->
             val random = Random(seed)
             val days = DayOfWeek.entries.shuffled(random).take(random.nextInt(2, 7)).toSet()
@@ -317,8 +331,11 @@ class PlanUpdaterTest {
             val p = PlanGenerator.generate(PlanRequest(goal, 8, days, 60, nov(16)), "p")
             val today = nov(16).plusDays(random.nextLong(0, 56))
             val rides = p.sessions.filter { !p.dateOf(it).isAfter(today) && random.nextInt(100) < 60 }
-                .map { ride(p.dateOf(it), it.workout, it.id) } +
-                List(random.nextInt(0, 6)) { ride(today.minusDays(random.nextLong(0, 14)), workouts.random(random)) }
+                .map { ride(p.dateOf(it), it.workout, it.id, minutes = minutes(it.workout)) } +
+                List(random.nextInt(0, 6)) {
+                    val workout = workouts.random(random)
+                    ride(today.minusDays(random.nextLong(0, 14)), workout, minutes = minutes(workout))
+                }
             val outcomes = rides.mapNotNull { r ->
                 val s = r.plannedSessionId?.let(p::session)?.takeIf { it.level != null } ?: return@mapNotNull null
                 SessionOutcome(s.id, r.date, null, finished = true, hardSec = 1200, raisedSec = 0, loweredSec = 0, rpe = random.nextInt(4, 11))

@@ -128,7 +128,7 @@ Import works through the Android file picker and "Open with / Share to app". Imp
 - Goal-specific mix of session types, for example FTP build = 2 × threshold/sweet spot + 1 × endurance (+ 1 × VO2 in later blocks)
 - Progression: each build week makes the time-in-zone harder in a fixed order (more reps → longer reps → higher % FTP)
 - No two hard sessions on consecutive days
-- An FTP test (ramp test; FTP = 75 % of the best 1-minute power) in week 1 and after each block. The test result can update the FTP after the user confirms it
+- An FTP test (ramp test; FTP = 75 % of the best 1-minute power) in week 1 and after each block. The test result can update the FTP after the user confirms it. A ramp test ends at exhaustion, so it counts as done from 10 min on (warmup + 5 ramp minutes) instead of 80 % of its length
 
 **Implementation:** a library of parameterized workout templates (for example `threshold(reps, repMin, pct, restMin)`). The generator picks templates and parameters from the rules. Everything is deterministic and unit-tested.
 
@@ -190,7 +190,7 @@ The plan stays the long-term frame. Each day is adjusted to how the rider feels,
 1. **Count off-plan rides.** An off-plan ride counts for an open session of the same plan week if it did that session's work; each ride counts once, the most demanding sessions first
    - Hard session: at least 75 % of its interval time at no more than 5 % of FTP below its mean interval target. From 106 % of FTP on all intervals count alike, so 4-min VO2max intervals and 30/15 replace each other. Also counts for a session still ahead this week
    - Easy session: at least 80 % of its duration; only if missed or ridden on its day (an extra easy ride does not cancel the next one). A hard ride never counts as recovery
-   - FTP test: only another ramp test
+   - FTP test: only another ramp test, from 10 min on; also counts for a test still ahead this week
 2. **Keep hard days apart.** A hard session on the day of, or the day after, a hard ride that was not planned for that day moves to a free day of the week, or swaps with an easy session (not the long ride). If neither fits it stays, and the check-in (§3.7) makes it lighter
 3. **Make up missed hard sessions** of the current week on a free day with no hard day before or after, unless other hard rides already took their place. All other missed sessions are left out: missed work is not stacked
 4. **Apply open ride results** (progression, §3.7), if the question after a ride was never answered
@@ -198,7 +198,7 @@ The plan stays the long-term frame. Each day is adjusted to how the rider feels,
 
 - Weeks, session types, recovery weeks and the end date stay; for a planned pause there is "Shift plan"
 - Counting links the ride to the session (`rides.plannedSessionId`). It does not feed the progression, because another workout says nothing about the session's level
-- Only rides recorded in Blockwork are seen. Off-plan rides under 15 min are ignored
+- Only rides recorded in Blockwork are seen. Off-plan rides under 15 min (ramp tests: 10 min) are ignored
 
 ## 4. Phases & milestones
 
