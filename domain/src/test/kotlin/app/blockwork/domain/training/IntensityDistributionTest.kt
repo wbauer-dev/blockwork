@@ -70,4 +70,11 @@ class IntensityDistributionTest {
         assertThat(r.recentHeartRate!!.zones).isEqualTo(ZoneSeconds(3000, 1500, 600))
         assertThat(IntensityDistribution.analyze(rides, maxHeartRate = null, today = wed).recentHeartRate).isNull()
     }
+
+    /** The target counts while power follows it; otherwise the power itself; 0 W is left out. */
+    @Test fun intensitySeconds() {
+        fun sample(power: Int?, target: Int?) = RideSample(1, 0, power, 90.0, 30.0, null, target, 0)
+        val samples = List(3) { sample(195, 200) } + sample(165, 200) + sample(100, 200) + sample(130, null) + sample(0, 200) + sample(null, 200)
+        assertThat(IntensityDistribution.intensitySeconds(samples, 200)).isEqualTo(mapOf(100 to 4, 50 to 1, 65 to 1))
+    }
 }

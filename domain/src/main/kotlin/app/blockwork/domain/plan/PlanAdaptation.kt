@@ -4,6 +4,7 @@ import app.blockwork.domain.Workout
 import app.blockwork.domain.training.FtpCheck
 import app.blockwork.domain.training.ReadinessLevel
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 /** How one ride of a planned session went; the app builds it from the ride, its check-in and the RPE answer. */
 data class SessionOutcome(
@@ -88,6 +89,8 @@ data class Adaptation(val plan: TrainingPlan, val changes: List<LevelChange>)
  * return toward the plan, not again as the first of two easy rides. Only sessions with a template
  * level change; types, days and weeks never do. Running it again with the same outcomes changes
  * nothing, and changes listed in [TrainingPlan.dismissedAdaptations] (undone by the rider) are skipped.
+ * Two easy rides raise the plan only within [PlanUpdater.BREAK_DAYS] of the last one: after a break
+ * they say little about today, and [PlanUpdater] may have lowered the sessions since.
  */
 object PlanAdaptation {
     /**
@@ -140,22 +143,14 @@ object PlanAdaptation {
      * [rides] decide which sessions are done ([PlanProgress]); done sessions and those before [today] stay.
      */
     fun adapt(plan: TrainingPlan, today: LocalDate, rides: List<LinkedRide>, outcomes: List<SessionOutcome>): Adaptation {
-        val latest = outcomes.withIndex()
-            .groupBy { it.value.sessionId }
-            .values.map { list -> list.maxWith(compareBy<IndexedValue<SessionOutcome>>({ it.value.date }, { it.index })).value }
-
         var current = plan
         val changes = mutableListOf<LevelChange>()
         for (type in SessionType.entries) {
             val levels = WorkoutTemplates.levels(type) ?: continue
-            val counted = latest.mapNotNull { o -> current.session(o.sessionId)?.let { o to it } }
-                .filter { (o, s) -> s.type == type && s.level != null && (o.readiness == null || o.readiness == ReadinessLevel.Green) }
-                .map { (o, s) -> Triple(o, s, verdict(s, o)) }
-                .filter { it.third != OutcomeVerdict.Inconclusive }
-                .sortedBy { it.first.date }
+            val counted = counted(current, type, outcomes)
             val (last, lastSession, verdict) = counted.lastOrNull() ?: continue
             val lastLevel = lastSession.level!!
-            val (_, previousSession, previous) = counted.getOrNull(counted.size - 2) ?: Triple(null, null, null)
+            val previous = counted.getOrNull(counted.size - 2)?.verdict
 
             val upcoming = current.sessions
                 .filter { s ->
@@ -191,11 +186,10 @@ object PlanAdaptation {
                 verdict == OutcomeVerdict.TooHard -> AdaptReason.StruggledOnce to shifted(minOf(nextLevel, lastLevel))
                 wentWell && backTowardPlan.isNotEmpty() -> AdaptReason.BackOnPlan to backTowardPlan
                 // An eased ride rated easy already brought the plan back toward its level; it does not count twice.
-                verdict == OutcomeVerdict.TooEasy && previous == OutcomeVerdict.TooEasy && previousSession!!.adjustment >= 0 ->
-                    AdaptReason.TooEasyTwice to shifted(maxOf(nextLevel, lastLevel + 2))
+                easyTwice(counted, today) -> AdaptReason.TooEasyTwice to shifted(maxOf(nextLevel, lastLevel + 2))
                 else -> continue
             }
-            val key = "${last.sessionId}@${last.date}/${reason.name}"
+            val key = key(last, reason)
             if (key in current.dismissedAdaptations) continue
             val changed = upcoming.filter { s -> newLevels[s.id]?.let { it != s.level } == true }
             val first = changed.firstOrNull() ?: continue
@@ -211,8 +205,45 @@ object PlanAdaptation {
         return Adaptation(current, changes)
     }
 
-    private fun regenerate(plan: TrainingPlan, session: PlannedSession, level: Int): PlannedSession = session.copy(
+    private data class Counted(val outcome: SessionOutcome, val session: PlannedSession, val verdict: OutcomeVerdict)
+
+    /** The rides of [type] that say something about the plan, one per session, oldest first. */
+    private fun counted(plan: TrainingPlan, type: SessionType, outcomes: List<SessionOutcome>): List<Counted> =
+        outcomes.withIndex()
+            .groupBy { it.value.sessionId }
+            .values.map { list -> list.maxWith(compareBy<IndexedValue<SessionOutcome>>({ it.value.date }, { it.index })).value }
+            .mapNotNull { o -> plan.session(o.sessionId)?.let { o to it } }
+            .filter { (o, s) -> s.type == type && s.level != null && (o.readiness == null || o.readiness == ReadinessLevel.Green) }
+            .map { (o, s) -> Counted(o, s, verdict(s, o)) }
+            .filter { it.verdict != OutcomeVerdict.Inconclusive }
+            .sortedBy { it.outcome.date }
+
+    /** The last two rides were too easy, the first of them not an eased one, and no break followed. */
+    private fun easyTwice(counted: List<Counted>, today: LocalDate): Boolean {
+        val (previous, last) = counted.takeLast(2).takeIf { it.size == 2 } ?: return false
+        return last.verdict == OutcomeVerdict.TooEasy && previous.verdict == OutcomeVerdict.TooEasy &&
+            previous.session.adjustment >= 0 && ChronoUnit.DAYS.between(last.outcome.date, today) < PlanUpdater.BREAK_DAYS
+    }
+
+    private fun key(last: SessionOutcome, reason: AdaptReason) = "${last.sessionId}@${last.date}/${reason.name}"
+
+    /** The level two easy rides in a row earned the next session of [type]; null without them (or if undone). */
+    internal fun earnedLevel(plan: TrainingPlan, type: SessionType, today: LocalDate, outcomes: List<SessionOutcome>): Int? {
+        val counted = counted(plan, type, outcomes)
+        if (!easyTwice(counted, today)) return null
+        val last = counted.last()
+        return (last.session.level!! + 2).takeIf { key(last.outcome, AdaptReason.TooEasyTwice) !in plan.dismissedAdaptations }
+    }
+
+    /** [session] of [plan] rebuilt from its template at [level]. */
+    internal fun regenerate(
+        plan: TrainingPlan,
+        session: PlannedSession,
+        level: Int,
+        baseLevel: Int? = session.baseLevel,
+    ): PlannedSession = session.copy(
         level = level,
+        baseLevel = baseLevel,
         workout = WorkoutTemplates.create(
             session.type, level, session.workout.durationSec / 60, session.id, PlanGenerator.context(plan, session),
         ),

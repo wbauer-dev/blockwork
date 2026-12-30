@@ -59,10 +59,12 @@ import app.blockwork.domain.io.WorkoutImporter
 import app.blockwork.domain.plan.LinkedRide
 import app.blockwork.domain.plan.PlanEditor
 import app.blockwork.domain.plan.PlanProgress
+import app.blockwork.domain.plan.PlanUpdate
 import app.blockwork.domain.plan.SessionStatus
 import app.blockwork.domain.plan.TrainingPlan
 import app.blockwork.domain.plan.WeekKind
 import app.blockwork.domain.training.WorkoutMetrics
+import app.blockwork.plan.PlanAdapter
 import app.blockwork.ui.common.formatMinutes
 import app.blockwork.ui.common.readTextLimited
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -84,6 +86,7 @@ class PlanViewModel @Inject constructor(
     private val plans: PlanRepository,
     rides: RideRepository,
     settings: SettingsRepository,
+    private val planAdapter: PlanAdapter,
 ) : ViewModel() {
     /** Loaded = false until the first database emission, so the empty state does not flash. */
     private val _loaded = MutableStateFlow(false)
@@ -111,6 +114,44 @@ class PlanViewModel @Inject constructor(
     fun shift(from: LocalDate, days: Int) {
         val p = plan.value ?: return
         edits.apply(p, PlanEditor.shift(p, from, days, LocalDate.now(), rides.value), "Sessions from ${from.dayLabel()} moved ${shiftLabel(days)}")
+    }
+
+    /** The update shown for confirmation; null = none asked for. */
+    private val _update = MutableStateFlow<PlanUpdate?>(null)
+    val update: StateFlow<PlanUpdate?> = _update.asStateFlow()
+
+    /** True while the rides are analysed (reads their samples the first time). */
+    private val _analysing = MutableStateFlow(false)
+    val analysing: StateFlow<Boolean> = _analysing.asStateFlow()
+
+    fun proposeUpdate() {
+        if (_analysing.value) return
+        _analysing.value = true
+        viewModelScope.launch {
+            try {
+                _update.value = planAdapter.proposeUpdate()
+            } finally {
+                _analysing.value = false
+            }
+        }
+    }
+
+    fun applyUpdate() {
+        val update = _update.value ?: return
+        _update.value = null
+        viewModelScope.launch {
+            edits.show(
+                if (planAdapter.applyUpdate(update)) {
+                    PlanNotice("Plan updated", undo = { planAdapter.undoUpdate(update) })
+                } else {
+                    PlanNotice("The plan was changed elsewhere – nothing was updated.")
+                },
+            )
+        }
+    }
+
+    fun dismissUpdate() {
+        _update.value = null
     }
 
     fun delete() {
@@ -157,6 +198,8 @@ fun PlanScreen(
     val today = remember { LocalDate.now() }
     val notice by viewModel.edits.notice.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val update by viewModel.update.collectAsStateWithLifecycle()
+    val analysing by viewModel.analysing.collectAsStateWithLifecycle()
     var shifting by remember { mutableStateOf(false) }
     PlanNoticeSnackbar(notice, snackbar, viewModel.edits)
 
@@ -201,7 +244,9 @@ fun PlanScreen(
                     Text("Import plan (.json)")
                 }
             }
-            else -> PlanContent(p, rides, today, settings.ftpWatts, onOpenSession, onNewPlan, Modifier.padding(padding))
+            else -> PlanContent(
+                p, rides, today, settings.ftpWatts, analysing, viewModel::proposeUpdate, onOpenSession, onNewPlan, Modifier.padding(padding),
+            )
         }
     }
 
@@ -212,6 +257,7 @@ fun PlanScreen(
             confirmButton = { TextButton(onClick = viewModel::dismissMessage) { Text("OK") } },
         )
     }
+    update?.let { PlanUpdateSheet(it, onApply = viewModel::applyUpdate, onDismiss = viewModel::dismissUpdate) }
     val p = plan
     if (shifting && p != null) {
         ShiftPlanDialog(
@@ -239,6 +285,8 @@ private fun PlanContent(
     rides: List<LinkedRide>,
     today: LocalDate,
     ftp: Int,
+    analysing: Boolean,
+    onUpdate: () -> Unit,
     onOpenSession: (String) -> Unit,
     onNewPlan: () -> Unit,
     modifier: Modifier,
@@ -248,6 +296,7 @@ private fun PlanContent(
     }
     val currentWeek = plan.weekIndexOf(today)
     val done = PlanProgress.doneCount(plan, today, rides)
+    val missed = plan.sessions.count { PlanProgress.status(plan, it, today, rides) == SessionStatus.Missed }
     val finished = today.isAfter(plan.endDate)
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -264,10 +313,18 @@ private fun PlanContent(
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    Text("$done of ${plan.sessions.size} sessions done", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "$done of ${plan.sessions.size} sessions done" + if (missed > 0) " · $missed missed" else "",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     WeeklyLoadChart(load, plan.weeks.map { it.kind }, currentWeek, Modifier.fillMaxWidth().height(56.dp))
                     Text("Planned load (TSS) per week at FTP $ftp W", style = MaterialTheme.typography.labelSmall)
                     if (finished) Button(onClick = onNewPlan) { Text("Create next plan") }
+                    if (currentWeek != null) {
+                        Button(onClick = onUpdate, enabled = !analysing, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (analysing) "Checking your rides…" else "Update plan to my rides")
+                        }
+                    }
                 }
             }
         }

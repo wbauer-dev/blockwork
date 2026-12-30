@@ -5,7 +5,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** What the history analyses need from one finished ride; computed once from its samples. */
+/** What the history analyses and the plan update need from one finished ride; computed once from its samples. */
 data class RideProfile(
     val date: LocalDate,
     /** FTP setting during the ride. */
@@ -15,6 +15,8 @@ data class RideProfile(
     val powerZones: ZoneSeconds,
     /** Seconds per bpm. */
     val heartRateHistogram: Map<Int, Int>,
+    /** Seconds per whole % of FTP, see [IntensityDistribution.intensitySeconds]. */
+    val intensitySeconds: Map<Int, Int> = emptyMap(),
 ) {
     companion object {
         fun of(samples: List<RideSample>, date: LocalDate, ftp: Int) = RideProfile(
@@ -23,6 +25,7 @@ data class RideProfile(
             steadyHr = FtpCheck.steadyHrByPower(samples),
             powerZones = IntensityDistribution.powerZones(samples, ftp),
             heartRateHistogram = IntensityDistribution.heartRateHistogram(samples),
+            intensitySeconds = IntensityDistribution.intensitySeconds(samples, ftp),
         )
     }
 }

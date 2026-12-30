@@ -40,6 +40,15 @@ interface RideDao {
     @Query("UPDATE rides SET rpe = :rpe WHERE id = :id")
     suspend fun setRpe(id: Long, rpe: Int?)
 
+    @Query("UPDATE rides SET plannedSessionId = :sessionId WHERE id = :id")
+    suspend fun setPlannedSession(id: Long, sessionId: String?)
+
+    /** Links rides (by id) to plan sessions; null removes the link. */
+    @Transaction
+    suspend fun setPlannedSessions(links: Map<Long, String?>) {
+        links.forEach { (id, sessionId) -> setPlannedSession(id, sessionId) }
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSample(sample: RideSampleEntity)
 

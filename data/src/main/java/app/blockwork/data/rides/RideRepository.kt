@@ -2,6 +2,7 @@ package app.blockwork.data.rides
 
 import app.blockwork.domain.plan.LinkedRide
 import app.blockwork.domain.plan.PlanProgress
+import app.blockwork.domain.plan.RiddenWorkout
 import app.blockwork.domain.plan.SessionOutcome
 import app.blockwork.domain.plan.SessionStatus
 import app.blockwork.domain.plan.TrainingPlan
@@ -82,12 +83,34 @@ class RideRepository @Inject constructor(private val dao: RideDao) {
     suspend fun profiles(zone: ZoneId = ZoneId.systemDefault()): List<RideProfile> {
         val rides = dao.finishedRidesSince(0)
         profileCache.keys.retainAll(rides.map { it.id }.toSet())
-        return rides.map { ride ->
-            profileCache.getOrPut(ride.id) {
-                RideProfile.of(samples(ride.id), Instant.ofEpochMilli(ride.startedAt).atZone(zone).toLocalDate(), ride.ftp)
-            }
-        }
+        return rides.map { profile(it, zone) }
     }
+
+    private suspend fun profile(ride: RideEntity, zone: ZoneId): RideProfile =
+        profileCache.getOrPut(ride.id) { RideProfile.of(samples(ride.id), ride.date(zone), ride.ftp) }
+
+    /**
+     * Finished rides from [since] on, on and off the plan, for [app.blockwork.domain.plan.PlanUpdater].
+     * Reads the samples of rides not seen before; call off the main thread.
+     */
+    suspend fun riddenWorkouts(since: LocalDate, zone: ZoneId = ZoneId.systemDefault()): List<RiddenWorkout> =
+        dao.finishedRidesSince(since.atStartOfDay(zone).toInstant().toEpochMilli()).map { ride ->
+            val profile = profile(ride, zone)
+            RiddenWorkout(
+                rideId = ride.id,
+                name = ride.workoutName,
+                date = ride.date(zone),
+                durationSec = ride.durationSec ?: 0,
+                completed = ride.completed,
+                isFtpTest = ride.isFtpTest,
+                hard = ReadinessCheck.isHardRide(profile.powerZones, ride.isFtpTest),
+                intensitySeconds = profile.intensitySeconds,
+                plannedSessionId = ride.plannedSessionId,
+            )
+        }
+
+    /** Links rides (by id) to plan sessions; null removes the link. */
+    suspend fun linkToSessions(links: Map<Long, String?>) = dao.setPlannedSessions(links)
 
     /** Session RPE 1–10 after the ride; null clears it. */
     suspend fun setRpe(id: Long, rpe: Int?) = dao.setRpe(id, rpe?.takeIf { it in 1..10 })
@@ -109,13 +132,15 @@ class RideRepository @Inject constructor(private val dao: RideDao) {
 
     /**
      * Outcomes of the finished rides linked to [plan]'s sessions that have a template level, for
-     * [app.blockwork.domain.plan.PlanAdaptation]. Reads the samples of rides not seen before; call off
-     * the main thread.
+     * [app.blockwork.domain.plan.PlanAdaptation]. Off-plan rides that were counted for a session later are
+     * left out: another workout says nothing about the session's level. Reads the samples of rides not
+     * seen before; call off the main thread.
      */
     suspend fun sessionOutcomes(plan: TrainingPlan, zone: ZoneId = ZoneId.systemDefault()): List<SessionOutcome> {
         val sessions = plan.sessions.filter { it.level != null }.associateBy { it.id }
         return dao.planRides().mapNotNull { ride ->
-            val session = sessions[ride.plannedSessionId] ?: return@mapNotNull null
+            // A session's own workout carries the session id, also in its lighter version.
+            val session = sessions[ride.plannedSessionId]?.takeIf { it.workout.id == ride.workoutId } ?: return@mapNotNull null
             val date = ride.date(zone)
             val facts = factsCache.getOrPut(ride.id) {
                 val samples = samples(ride.id)

@@ -36,6 +36,7 @@ An Android app for structured indoor cycling. It controls a smart trainer in **E
   - Goals: base endurance, FTP build, VO2max, general fitness, polarized (80/20). Length 4–12 weeks, 2–6 days per week.
   - Blocks of build weeks followed by a recovery week, with an FTP test in week 1 and in every recovery week.
   - Progressive intervals and never two hard days in a row.
+  - **Update plan to my rides:** after missed sessions or off-plan rides, the app proposes changes with a preview and undo. Off-plan rides count for sessions they match, missed key sessions move within the week, hard days stay apart, and intervals resume where you left off.
   - Plans can be exported and imported as JSON.
 - **History:** power and heart-rate charts with zones and FTP line, plus metrics (NP, IF, TSS, kJ). **FIT export** for manual upload to Strava, Garmin Connect and others. Insights: heart rate at a fixed power over time and the training intensity distribution (3-zone model, Polarization Index).
 - **intervals.icu upload (optional):** connect your personal API key and finished rides are uploaded automatically (with heart rate and RR intervals), or one by one from the ride screen.

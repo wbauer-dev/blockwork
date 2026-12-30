@@ -50,7 +50,8 @@ private fun rpeLabel(rpe: Int): String = when (rpe) {
     else -> "Maximal"
 }
 
-private fun LevelChange.describe(firstDate: LocalDate?): String {
+/** One sentence on what changed and why; [firstDate] is the day of the first changed session. */
+fun LevelChange.describe(firstDate: LocalDate?): String {
     val why = when (reason) {
         AdaptReason.StruggledOnce -> "the last one was too hard"
         AdaptReason.StruggledTwice -> "the last two were too hard"

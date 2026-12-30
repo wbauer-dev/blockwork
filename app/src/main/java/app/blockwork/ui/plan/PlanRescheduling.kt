@@ -51,8 +51,8 @@ import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 
-/** Feedback after a reschedule; [undo] is the plan before a successful edit. */
-data class PlanNotice(val text: String, val undo: TrainingPlan? = null)
+/** Feedback after a plan change; [undo] takes a successful one back. */
+data class PlanNotice(val text: String, val undo: (suspend () -> Unit)? = null)
 
 /** Stores [PlanEditor] results and keeps the previous plan for one undo. Owned by a ViewModel. */
 class PlanEdits(private val plans: PlanRepository, private val scope: CoroutineScope) {
@@ -65,7 +65,7 @@ class PlanEdits(private val plans: PlanRepository, private val scope: CoroutineS
             is PlanEdit.Ok -> if (edit.plan != before) {
                 scope.launch {
                     _notice.value = if (plans.update(edit.plan)) {
-                        PlanNotice(success, undo = before)
+                        PlanNotice(success, undo = { plans.update(before) })
                     } else {
                         PlanNotice("The plan was changed elsewhere – nothing was moved.")
                     }
@@ -76,7 +76,12 @@ class PlanEdits(private val plans: PlanRepository, private val scope: CoroutineS
 
     fun undo(notice: PlanNotice) {
         _notice.value = null
-        notice.undo?.let { scope.launch { plans.update(it) } }
+        notice.undo?.let { scope.launch { it() } }
+    }
+
+    /** Feedback for a change made outside [apply]. */
+    fun show(notice: PlanNotice) {
+        _notice.value = notice
     }
 
     fun dismiss() {

@@ -9,13 +9,17 @@ data class LinkedRide(val plannedSessionId: String, val rideId: Long, val durati
 
 object PlanProgress {
     /** A ride counts as done if the workout ran to the end or at least 80 % of its duration. */
-    private const val DONE_FRACTION = 0.8
+    const val DONE_FRACTION = 0.8
+
+    /** Whether a ride of this length counts as [session] done. */
+    fun isDone(session: PlannedSession, durationSec: Int, completed: Boolean): Boolean =
+        completed || durationSec >= session.workout.durationSec * DONE_FRACTION
 
     fun status(plan: TrainingPlan, session: PlannedSession, today: LocalDate, rides: List<LinkedRide>): SessionStatus {
         val linked = rides.filter { it.plannedSessionId == session.id }
         val date = plan.dateOf(session)
         return when {
-            linked.any { it.completed || it.durationSec >= session.workout.durationSec * DONE_FRACTION } -> SessionStatus.Done
+            linked.any { isDone(session, it.durationSec, it.completed) } -> SessionStatus.Done
             linked.isNotEmpty() -> SessionStatus.Partial
             date.isBefore(today) -> SessionStatus.Missed
             date.isEqual(today) -> SessionStatus.Today

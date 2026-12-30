@@ -179,8 +179,26 @@ The plan stays the long-term frame. Each day is adjusted to how the rider feels,
 
 - A ride stopped before the first interval, or stopped early but rated below the expected range, does not count: the stop had another reason (time, interruption, a test). It is skipped like an amber day
 - Later sessions of the type move by the same number of levels, so the progression continues from there; the return toward the plan moves each eased session toward its own planned level, never above it. An eased ride rated easy counts only for that return, not as the first of two easy rides. Other rides that go as expected change nothing. Each change is shown with its reason and can be undone; an undone change is remembered with the plan and not applied again
+- Two easy rides skip a level only within 14 days of the last one; after a break they say little about today (§3.8)
 - Only sessions made from a template carry a level (generated plans; older stored plans get it by matching their workouts against the templates). Session types, weeks and recovery weeks never change automatically
 - Not planned for now: morning HRV measurement with the H9, wellness data from intervals.icu, a plan-free "workout of the day"
+
+### 3.8 Plan update after missed and off-plan rides
+
+"Update plan to my rides" on the plan screen compares the plan with every ride recorded since it started (on and off the plan) and proposes changes. The rider sees them first and applies or cancels; an applied update can be undone. Rule-based and deterministic like §3.7. Steps, in this order:
+
+1. **Count off-plan rides.** An off-plan ride counts for an open session of the same plan week if it did that session's work; each ride counts once, the most demanding sessions first
+   - Hard session: at least 75 % of its interval time at no more than 5 % of FTP below its mean interval target. From 106 % of FTP on all intervals count alike, so 4-min VO2max intervals and 30/15 replace each other. Also counts for a session still ahead this week
+   - Easy session: at least 80 % of its duration; only if missed or ridden on its day (an extra easy ride does not cancel the next one). A hard ride never counts as recovery
+   - FTP test: only another ramp test
+2. **Keep hard days apart.** A hard session on the day of, or the day after, a hard ride that was not planned for that day moves to a free day of the week, or swaps with an easy session (not the long ride). If neither fits it stays, and the check-in (§3.7) makes it lighter
+3. **Make up missed hard sessions** of the current week on a free day with no hard day before or after, unless other hard rides already took their place. All other missed sessions are left out: missed work is not stacked
+4. **Apply open ride results** (progression, §3.7), if the question after a ride was never answered
+5. **Resume the progression.** If sessions of a hard type were missed since the last one ridden, the next one takes the first missed level and later ones follow, but not below a level earned by two easy rides. After 14 days without any ride it starts one level lower (an assumption; fitness losses are reported within the first four weeks without training, Mujika & Padilla, 2000). A type that starts later in the plan drops along only if all others fell behind
+
+- Weeks, session types, recovery weeks and the end date stay; for a planned pause there is "Shift plan"
+- Counting links the ride to the session (`rides.plannedSessionId`). It does not feed the progression, because another workout says nothing about the session's level
+- Only rides recorded in Blockwork are seen. Off-plan rides under 15 min are ignored
 
 ## 4. Phases & milestones
 
@@ -239,6 +257,13 @@ The plan stays the long-term frame. Each day is adjusted to how the rider feels,
 - Status: built, unit-tested and tried on the phone with simulated rides (debug build)
 
 **Done when:** a red check-in moves the day's hard session, and two struggled rides of a type lower that type's next session, both with undo.
+
+### Phase 8 – Plan update (§3.8)
+- Domain: `PlanUpdater` (counting, spacing, making up, resuming), unit-tested including a sweep over random ride histories
+- Data: time per intensity in the ride profile; linking rides to sessions later (no schema change)
+- UI: "Update plan to my rides" with a preview sheet and undo; the plan header shows the number of missed sessions
+
+**Done when:** after a missed week with an off-plan ride, one tap shows what changes and why, and applying it can be undone.
 
 ## 5. Testing strategy
 

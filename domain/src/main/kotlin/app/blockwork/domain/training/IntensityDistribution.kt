@@ -4,6 +4,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.log10
+import kotlin.math.roundToInt
 
 /**
  * Seconds in the three intensity zones of the endurance-training literature (Seiler & Kjerland
@@ -85,6 +86,20 @@ object IntensityDistribution {
         }
         return ZoneSeconds(z1, z2, z3)
     }
+
+    /** Power from this share of the target on counts as following it (the rest is ramping up or not pedaling). */
+    const val FOLLOWS_TARGET = 0.8
+
+    /**
+     * Seconds per intensity in whole % of FTP. In ERG mode the target is the intensity ridden, so it
+     * counts while power follows it; otherwise (free ride, stalled, lag after a step) the actual power
+     * does. Without power or at 0 W a second is left out.
+     */
+    fun intensitySeconds(samples: List<RideSample>, ftp: Int): Map<Int, Int> = samples.mapNotNull { s ->
+        val power = s.powerWatts?.takeIf { it > 0 } ?: return@mapNotNull null
+        val watts = s.targetWatts?.takeIf { power >= it * FOLLOWS_TARGET } ?: power
+        (watts * 100.0 / ftp).roundToInt()
+    }.groupingBy { it }.eachCount()
 
     /** Seconds per bpm; kept per ride so the zones follow later max-HR changes. */
     fun heartRateHistogram(samples: List<RideSample>): Map<Int, Int> =
